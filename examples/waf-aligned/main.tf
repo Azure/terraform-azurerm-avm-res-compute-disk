@@ -49,7 +49,16 @@ resource "azapi_resource" "private_dns_zone" {
   parent_id              = azapi_resource.resource_group.id
   type                   = "Microsoft.Network/privateDnsZones@2024-06-01"
   response_export_values = []
-  tags                   = local.tags
+  retry = {
+    error_message_regex  = ["(?s)CannotDeleteResource.*virtualNetworkLinks"]
+    interval_seconds     = 5
+    max_interval_seconds = 30
+  }
+  tags = local.tags
+
+  timeouts {
+    delete = "3m"
+  }
 }
 
 resource "azapi_resource" "dns_link" {

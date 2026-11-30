@@ -18,6 +18,8 @@ Private Link controls disk import/export, not normal I/O from an attached VM. Cl
 
 This scenario does not certify complete workload WAF compliance. Run with an authenticated Azure identity and a selected subscription; no interactive Terraform inputs are required. It creates billable resources. Terraform removes managed locks during destroy, so they do not prevent intentional teardown of the example.
 
+During teardown, the private DNS zone retries `CannotDeleteResource` errors mentioning virtual network links to accommodate delayed Azure cleanup. The retry interval starts at 5 seconds and is capped at 30 seconds, with a 3-minute delete timeout. AzAPI reads retry and timeout settings from state during destroy, so apply these settings before starting teardown.
+
 ```hcl
 provider "azapi" {}
 
@@ -70,7 +72,16 @@ resource "azapi_resource" "private_dns_zone" {
   parent_id              = azapi_resource.resource_group.id
   type                   = "Microsoft.Network/privateDnsZones@2024-06-01"
   response_export_values = []
-  tags                   = local.tags
+  retry = {
+    error_message_regex  = ["(?s)CannotDeleteResource.*virtualNetworkLinks"]
+    interval_seconds     = 5
+    max_interval_seconds = 30
+  }
+  tags = local.tags
+
+  timeouts {
+    delete = "3m"
+  }
 }
 
 resource "azapi_resource" "dns_link" {
