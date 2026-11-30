@@ -1,11 +1,11 @@
 variable "create_option" {
   type        = string
-  description = "(Required) The method to use when creating the managed disk. Changing this forces a new resource to be created. Possible values include: * `Import`"
+  description = "The method used to create the managed disk. Changing this forces a new resource to be created. Use `Empty` with `disk_size_gb` to create a new data disk."
   nullable    = false
 
   validation {
-    condition     = contains(["Attach", "Copy", "CopyStart", "Empty", "FromImage", "Import", "ImportSecure", "Restore", "Upload", "UploadPreparedSecure"], var.create_option)
-    error_message = "The create option must be one of: 'Attach', 'Copy', CopyStart', 'Empty', 'FromImage', 'Import', 'ImportSecure', 'Restore', 'Upload', 'UploadPreparedSecure'."
+    condition     = contains(["Attach", "Copy", "CopyStart", "CopyFromSanSnapshot", "Empty", "FromImage", "Import", "ImportSecure", "Restore", "Upload", "UploadPreparedSecure"], var.create_option)
+    error_message = "The create option must be one of: 'Attach', 'Copy', 'CopyStart', 'CopyFromSanSnapshot', 'Empty', 'FromImage', 'Import', 'ImportSecure', 'Restore', 'Upload', 'UploadPreparedSecure'."
   }
 }
 
@@ -17,69 +17,80 @@ variable "location" {
 
 variable "name" {
   type        = string
-  description = "The name of the this resource."
-
-  validation {
-    error_message = "The name must begin with a letter or number, end with a letter, number or underscore, and may contain only letters, numbers, underscores, periods, or hyphens, and must be less than 80 characters."
-    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,78}[A-Za-z0-9_]$", var.name))
-  }
-}
-
-# This is required for most resource modules
-variable "resource_group_name" {
-  type        = string
-  description = "The resource group where the resources will be deployed."
-}
-
-variable "storage_account_type" {
-  type        = string
-  description = "(Required) The type of storage to use for the managed disk. Possible values are `Standard_LRS`, `StandardSSD_ZRS`, `Premium_LRS`, `PremiumV2_LRS`, `Premium_ZRS`, `StandardSSD_LRS` or `UltraSSD_LRS`."
+  description = "The name of the managed disk."
   nullable    = false
 
   validation {
-    condition     = can(regex("^(Standard_LRS|StandardSSD_ZRS|Premium_LRS|PremiumV2_LRS|Premium_ZRS|StandardSSD_LRS|UltraSSD_LRS)$", var.storage_account_type))
-    error_message = "The storage account type must be one of: 'Standard_LRS', 'StandardSSD_ZRS', 'Premium_LRS', 'PremiumV2_LRS', 'Premium_ZRS', 'StandardSSD_LRS', 'UltraSSD_LRS'."
+    error_message = "The name must contain 1 to 80 characters, begin with a letter or number, end with a letter, number or underscore, and contain only letters, numbers, underscores, periods, or hyphens."
+    condition     = can(regex("^[A-Za-z0-9]([A-Za-z0-9_.-]{0,78}[A-Za-z0-9_])?$", var.name))
   }
 }
 
-variable "zone" {
+variable "parent_id" {
   type        = string
-  description = "(Optional) Specifies the Availability Zone in which this Managed Disk should be located. Changing this property forces a new resource to be created.  Note that the availability zone number here are the logical availability zone in your Azure subscription. Different subscriptions might have a different mapping of the physical zone and logical zone. To understand more, please refer to [Physical and logical availability zones](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview?tabs=azure-cli#physical-and-logical-availability-zones) and [Distribute VMs and disks across availability zones](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-high-availability#distribute-vms-and-disks-across-availability-zones)"
+  description = "The fully-qualified ARM resource ID of the existing resource group into which the managed disk will be deployed."
+  nullable    = false
+
+  validation {
+    condition     = can(provider::azapi::parse_resource_id("Microsoft.Resources/resourceGroups", var.parent_id))
+    error_message = "`parent_id` must be a valid Azure resource group resource ID."
+  }
 }
 
-# required AVM interfaces
-# remove only if not supported by the resource
-# tflint-ignore: terraform_unused_declarations
-variable "customer_managed_key" {
+variable "sku_name" {
+  type        = string
+  description = "The managed disk SKU: `Standard_LRS`, `Premium_LRS`, `StandardSSD_LRS`, `UltraSSD_LRS`, `PremiumV2_LRS`, `Premium_ZRS`, or `StandardSSD_ZRS`."
+  nullable    = false
+
+  validation {
+    condition     = contains(["Standard_LRS", "Premium_LRS", "StandardSSD_LRS", "UltraSSD_LRS", "PremiumV2_LRS", "Premium_ZRS", "StandardSSD_ZRS"], var.sku_name)
+    error_message = "The SKU name must be one of: 'Standard_LRS', 'Premium_LRS', 'StandardSSD_LRS', 'UltraSSD_LRS', 'PremiumV2_LRS', 'Premium_ZRS', 'StandardSSD_ZRS'."
+  }
+}
+
+variable "availability_policy" {
   type = object({
-    key_vault_resource_id = string
-    key_name              = string
-    key_version           = optional(string, null)
-    user_assigned_identity = optional(object({
-      resource_id = string
-    }), null)
+    action_on_disk_delay = string
   })
   default     = null
   description = <<DESCRIPTION
-A map describing customer-managed keys to associate with the resource. This includes the following properties:
-- `key_vault_resource_id` - The resource ID of the Key Vault where the key is stored.
-- `key_name` - The name of the key.
-- `key_version` - (Optional) The version of the key. If not specified, the latest version is used.
-- `user_assigned_identity` - (Optional) An object representing a user-assigned identity with the following properties:
-  - `resource_id` - The resource ID of the user-assigned identity.
+ (Optional) Determines on how to handle disks with slow I/O.
+
+- `action_on_disk_delay` - (Required) The action to take when a disk experiences slow I/O. Possible values are `\"AutomaticReattach\"` and `\"None\"`.
 DESCRIPTION
+
+  validation {
+    condition     = var.availability_policy == null || contains(["AutomaticReattach", "None"], var.availability_policy.action_on_disk_delay)
+    error_message = "The action_on_disk_delay must be one of 'AutomaticReattach' or 'None'."
+  }
+}
+
+variable "completion_percent" {
+  type        = number
+  default     = null
+  description = "(Optional) Percentage complete for the background copy when a resource is created via the CopyStart operation.."
+}
+
+variable "data_access_auth_mode" {
+  type        = string
+  default     = null
+  description = "(Optional) The data access authentication mode for the managed disk. Possible values are `None` and `AzureActiveDirectory`."
+
+  validation {
+    condition     = var.data_access_auth_mode == null || contains(["None", "AzureActiveDirectory"], var.data_access_auth_mode)
+    error_message = "The data_access_auth_mode must be either 'None', 'AzureActiveDirectory', or null."
+  }
 }
 
 variable "disk_access_id" {
   type        = string
   default     = null
   description = "(Optional) The ID of the disk access resource for using private endpoints on disks."
-}
 
-variable "disk_encryption_set_id" {
-  type        = string
-  default     = null
-  description = "(Optional) The ID of a Disk Encryption Set which should be used to encrypt this Managed Disk. Conflicts with `secure_vm_disk_encryption_set_id`."
+  validation {
+    condition     = var.disk_access_id == null || can(provider::azapi::parse_resource_id("Microsoft.Compute/diskAccesses", var.disk_access_id))
+    error_message = "`disk_access_id` must be a valid Disk Access resource ID, or null."
+  }
 }
 
 variable "disk_iops_read_only" {
@@ -109,13 +120,18 @@ variable "disk_mbps_read_write" {
 variable "disk_size_gb" {
   type        = number
   default     = null
-  description = "(Optional) (Optional, Required for a new managed disk) Specifies the size of the managed disk to create in gigabytes. If `create_option` is `Copy` or `FromImage`, then the value must be equal to or greater than the source's size. The size can only be increased."
+  description = "The disk size in GiB. Required when `create_option` is `Empty`. For `Copy` or `FromImage`, the value must be at least the source size. Existing disks can only be expanded."
 }
 
-variable "edge_zone" {
+variable "elastic_san_resource_id" {
   type        = string
   default     = null
-  description = "(Optional) Specifies the Edge Zone within the Azure Region where this Managed Disk should exist. Changing this forces a new Managed Disk to be created."
+  description = "(Optional) The ID of the Elastic SAN resource to associate with this Managed Disk. Required if createOption is CopyFromSanSnapshot. This is the ARM id of the source elastic san volume snapshot."
+
+  validation {
+    condition     = var.elastic_san_resource_id == null || can(provider::azapi::parse_resource_id("Microsoft.ElasticSan/elasticSans/volumeGroups/snapshots", var.elastic_san_resource_id))
+    error_message = "`elastic_san_resource_id` must be a valid Elastic SAN volume snapshot resource ID, or null."
+  }
 }
 
 variable "enable_telemetry" {
@@ -129,9 +145,32 @@ DESCRIPTION
   nullable    = false
 }
 
+variable "encryption" {
+  type = object({
+    disk_encryption_set_id = optional(string)
+    type                   = optional(string)
+  })
+  default     = null
+  description = <<DESCRIPTION
+(Optional) Specifies the encryption settings for the managed disk.
+
+- `disk_encryption_set_id` - (Optional) The ID of a Disk Encryption Set which should be used to encrypt this Managed Disk.
+- `type` - (Optional) The type of encryption. Possible values are `EncryptionAtRestWithCustomerKey`, `EncryptionAtRestWithPlatformAndCustomerKeys` and `EncryptionAtRestWithPlatformKey`.
+DESCRIPTION
+
+  validation {
+    condition     = var.encryption == null ? true : var.encryption.type == null ? true : contains(["EncryptionAtRestWithCustomerKey", "EncryptionAtRestWithPlatformAndCustomerKeys", "EncryptionAtRestWithPlatformKey"], var.encryption.type)
+    error_message = "The encryption type must be one of 'EncryptionAtRestWithCustomerKey', 'EncryptionAtRestWithPlatformAndCustomerKeys', or 'EncryptionAtRestWithPlatformKey' if specified."
+  }
+  validation {
+    condition     = var.encryption == null ? true : var.encryption.disk_encryption_set_id == null || can(provider::azapi::parse_resource_id("Microsoft.Compute/diskEncryptionSets", var.encryption.disk_encryption_set_id))
+    error_message = "`encryption.disk_encryption_set_id` must be a valid Disk Encryption Set resource ID, or null."
+  }
+}
+
 variable "encryption_settings" {
   type = object({
-    enabled = optional(bool)
+    enabled = optional(bool, true)
     disk_encryption_key = optional(object({
       secret_url      = string
       source_vault_id = string
@@ -140,39 +179,88 @@ variable "encryption_settings" {
       key_url         = string
       source_vault_id = string
     }))
+    encryption_settings_version = optional(string)
   })
   default     = null
-  description = <<-EOT
- - `enabled` - 
+  description = <<DESCRIPTION
+Azure Disk Encryption settings. These reference existing Key Vault keys and secrets; they do not enable server-side customer-managed encryption. Use `encryption` for that scenario.
+
+ - `enabled` - Whether Azure Disk Encryption is enabled. Defaults to true when this object is supplied.
 
  ---
  `disk_encryption_key` block supports the following:
- - `secret_url` - (Required) The URL to the Key Vault Secret used as the Disk Encryption Key. This can be found as `id` on the `azurerm_key_vault_secret` resource.
- - `source_vault_id` - (Required) The ID of the source Key Vault. This can be found as `id` on the `azurerm_key_vault` resource.
+ - `secret_url` - (Required) The versioned URL of the Key Vault secret used as the Disk Encryption Key.
+ - `source_vault_id` - (Required) The ARM resource ID of the source Key Vault.
 
  ---
  `key_encryption_key` block supports the following:
- - `key_url` - (Required) The URL to the Key Vault Key used as the Key Encryption Key. This can be found as `id` on the `azurerm_key_vault_key` resource.
- - `source_vault_id` - (Required) The ID of the source Key Vault. This can be found as `id` on the `azurerm_key_vault` resource.
-EOT
+ - `key_url` - (Required) The versioned URL of the Key Vault key used as the Key Encryption Key.
+- `source_vault_id` - (Required) The ARM resource ID of the source Key Vault.
+- `encryption_settings_version` - (Optional) The version of the encryption settings. Once this field is set, it cannot be overwritten. Possible values are `1.0` and `1.1`.
+DESCRIPTION
+
+  validation {
+    condition = var.encryption_settings == null ? true : alltrue([
+      for key in [var.encryption_settings.disk_encryption_key, var.encryption_settings.key_encryption_key] :
+      key == null ? true : can(provider::azapi::parse_resource_id("Microsoft.KeyVault/vaults", key.source_vault_id))
+    ])
+    error_message = "Each encryption setting's `source_vault_id` must be a valid Key Vault resource ID."
+  }
 }
 
-variable "gallery_image_reference_id" {
-  type        = string
+variable "extended_location" {
+  type = object({
+    name = string
+    type = optional(string, "EdgeZone")
+  })
   default     = null
-  description = "(Optional) ID of a Gallery Image Version to copy when `create_option` is `FromImage`. This field cannot be specified if image_reference_id is specified. Changing this forces a new resource to be created."
+  description = <<DESCRIPTION
+ (Optional) Specifies the extended location for the Managed Disk.
+
+- `name` - (Required) The name of the extended location.
+- `type` - (Optional) The type of the extended location. Defaults to `EdgeZone`.
+DESCRIPTION
+
+  validation {
+    condition     = var.extended_location == null || var.extended_location.type == "EdgeZone"
+    error_message = "The extended location type must be 'EdgeZone' if specified."
+  }
+}
+
+variable "gallery_image_reference" {
+  type = object({
+    community_gallery_image_id = optional(string)
+    id                         = optional(string)
+    lun                        = optional(number)
+    shared_gallery_image_id    = optional(string)
+  })
+  default     = null
+  description = <<DESCRIPTION
+- `community_gallery_image_id` - (Optional) A relative uri containing a community Azure Compute Gallery image reference..
+- `id` - (Required) A relative uri containing either a Platform Image Repository, user image, or Azure Compute Gallery image reference.
+- `lun` - (Optional) If the disk is created from an image's data disk, this is an index that indicates which of the data disks in the image to use. For OS disks, this field is null..
+- `shared_gallery_image_id` - (Optional) 	A relative uri containing a direct shared Azure Compute Gallery image reference..
+DESCRIPTION
 }
 
 variable "hyper_v_generation" {
   type        = string
   default     = null
   description = "(Optional) The HyperV Generation of the Disk when the source of an `Import` or `Copy` operation targets a source that contains an operating system. Possible values are `V1` and `V2`. For `ImportSecure` it must be set to `V2`. Changing this forces a new resource to be created."
+
+  validation {
+    condition     = var.hyper_v_generation == null || contains(["V1", "V2"], var.hyper_v_generation)
+    error_message = "The hyper_v_generation must be either 'V1' or 'V2' if specified."
+  }
 }
 
 variable "ignore_body_changes" {
   type = object({
-    authorization_locks            = optional(list(string), [])
-    authorization_role_assignments = optional(list(string), [])
+    authorization_locks                               = optional(list(string), [])
+    authorization_role_assignments                    = optional(list(string), [])
+    compute_disks                                     = optional(list(string), [])
+    network_private_endpoints                         = optional(list(string), [])
+    network_private_endpoints_private_dns_zone_groups = optional(list(string), [])
   })
   default     = {}
   description = <<DESCRIPTION
@@ -182,22 +270,48 @@ Paths use dot notation, for example `properties.sku.name`. Individual list items
 
 Supplying a non-empty value requires Terraform 1.11 or later, because `ignore_body_changes` is a write-only argument. Changes take effect only after an apply, because the value is held in provider-private state.
 
-- `authorization_locks` - Ignored body paths for private endpoint locks.
-- `authorization_role_assignments` - Ignored body paths for private endpoint role assignments.
+- `authorization_locks` - Ignored body paths for disk and private endpoint locks.
+- `authorization_role_assignments` - Ignored body paths for disk and private endpoint role assignments.
+- `compute_disks` - Ignored body paths for the managed disk.
+- `network_private_endpoints` - Ignored body paths for private endpoints.
+- `network_private_endpoints_private_dns_zone_groups` - Ignored body paths for private DNS zone groups.
 DESCRIPTION
   nullable    = false
 }
 
-variable "image_reference_id" {
-  type        = string
+variable "image_reference" {
+  type = object({
+    community_gallery_image_id = optional(string, null)
+    id                         = optional(string, null)
+    lun                        = optional(number, null)
+    shared_gallery_image_id    = optional(string, null)
+  })
   default     = null
-  description = "(Optional) ID of an existing platform/marketplace disk image to copy when `create_option` is `FromImage`. This field cannot be specified if gallery_image_reference_id is specified. Changing this forces a new resource to be created."
+  description = <<DESCRIPTION
+(Optional) Existing platform/marketplace disk image to copy when `create_option` is `FromImage`. This field cannot be specified if gallery_image_reference_id is specified. Changing this forces a new resource to be created.
+- `community_gallery_image_id` - (Optional) The ID of the community gallery image to use.
+- `id` - (Optional) The ID of the image to use.
+- `lun` - (Optional) The logical unit number of the image to use.
+- `shared_gallery_image_id` - (Optional) The ID of the shared gallery image to use.
+DESCRIPTION
+}
+
+variable "instant_access_duration_minutes" {
+  type        = number
+  default     = null
+  description = "(Optional) The duration in minutes for which the disk should be instantly accessible. Minimum value is `1`."
+
+  validation {
+    condition     = var.instant_access_duration_minutes == null || var.instant_access_duration_minutes >= 1
+    error_message = "The instant access duration must be at least 1 minute."
+  }
 }
 
 variable "lock" {
   type = object({
-    kind = string
-    name = optional(string, null)
+    kind  = string
+    name  = optional(string, null)
+    notes = optional(string, null)
   })
   default     = null
   description = <<DESCRIPTION
@@ -205,18 +319,24 @@ Controls the Resource Lock configuration for this resource. The following proper
 
 - `kind` - (Required) The type of lock. Possible values are `\"CanNotDelete\"` and `\"ReadOnly\"`.
 - `name` - (Optional) The name of the lock. If not specified, a name will be generated based on the `kind` value. Changing this forces the creation of a new resource.
+- `notes` - (Optional) Notes about the lock. This value maps to `Microsoft.Authorization/locks.properties.notes`.
 DESCRIPTION
 
   validation {
     condition     = var.lock != null ? contains(["CanNotDelete", "ReadOnly"], var.lock.kind) : true
-    error_message = "The lock level must be one of: 'None', 'CanNotDelete', or 'ReadOnly'."
+    error_message = "Lock kind must be either `\"CanNotDelete\"` or `\"ReadOnly\"`."
   }
 }
 
 variable "logical_sector_size" {
   type        = number
   default     = null
-  description = "(Optional) Logical Sector Size. Possible values are: `512` and `4096`. Defaults to `4096`. Changing this forces a new resource to be created."
+  description = "Logical sector size in bytes for Ultra or Premium SSD v2 disks: `512` or `4096`. Null uses the service default and omits the property for other SKUs. Changing this forces a new resource to be created."
+
+  validation {
+    condition     = var.logical_sector_size == null || var.logical_sector_size == 512 || var.logical_sector_size == 4096
+    error_message = "The logical sector size must be either 512 or 4096."
+  }
 }
 
 variable "max_shares" {
@@ -229,6 +349,12 @@ variable "network_access_policy" {
   type        = string
   default     = "AllowPrivate"
   description = "(Optional) Policy for accessing the disk via network. Allowed values are `AllowAll`, `AllowPrivate`, and `DenyAll`.  Defaults to `AllowPrivate`"
+  nullable    = false
+
+  validation {
+    condition     = contains(["AllowAll", "AllowPrivate", "DenyAll"], var.network_access_policy)
+    error_message = "`network_access_policy` must be `AllowAll`, `AllowPrivate`, or `DenyAll`."
+  }
 }
 
 variable "on_demand_bursting_enabled" {
@@ -247,6 +373,11 @@ variable "os_type" {
   type        = string
   default     = null
   description = "(Optional) Specify a value when the source of an `Import`, `ImportSecure` or `Copy` operation targets a source that contains an operating system. Valid values are `Linux` or `Windows`."
+
+  validation {
+    condition     = var.os_type == null || contains(["Linux", "Windows"], var.os_type)
+    error_message = "The os_type must be either 'Linux' or 'Windows' if specified."
+  }
 }
 
 variable "performance_plus_enabled" {
@@ -305,13 +436,13 @@ A map of private endpoints to create on the disk access resource. The map key is
   - `condition_version` - (Optional) The version of the condition syntax. Leave as `null` if you are not using a condition, if you are then valid values are '2.0'.
   - `delegated_managed_identity_resource_id` - (Optional) The delegated Azure Resource Id which contains a Managed Identity. Changing this forces a new resource to be created. This field is only used in cross-tenant scenario.
   - `principal_type` - (Optional) The type of the `principal_id`. Possible values are `User`, `Group` and `ServicePrincipal`. It is necessary to explicitly set this attribute when creating role assignments if the principal creating the assignment is constrained by ABAC rules that filters on the PrincipalType attribute.
-- `lock` - (Optional) The lock level to apply to the private endpoint. Default is `None`. Possible values are `None`, `CanNotDelete`, and `ReadOnly`.
+- `lock` - (Optional) Overrides the inherited disk lock. Possible values are `None`, `CanNotDelete`, and `ReadOnly`; `None` disables the inherited lock for this endpoint.
   - `kind` - (Required) The type of lock. Possible values are `\"CanNotDelete\"` and `\"ReadOnly\"`.
   - `name` - (Optional) The name of the lock. If not specified, a name will be generated based on the `kind` value. Changing this forces the creation of a new resource.
   - `notes` - (Optional) Notes about the lock. This value maps to `Microsoft.Authorization/locks.properties.notes`.
-- `tags` - (Optional) A mapping of tags to assign to the private endpoint.
+- `tags` - (Optional) Replaces the module tags for this endpoint. Null inherits module tags; an empty map applies no tags.
 - `subnet_resource_id` - The resource ID of the subnet to deploy the private endpoint in.
-- `subresource_name` (Optional) - The name of the sub resource for the private endpoint.
+- `subresource_name` (Optional) - The target subresource, defaulting to `disks`.
 - `private_dns_zone_group_name` - (Optional) The name of the private DNS zone group. One will be generated if not set.
 - `private_dns_zone_resource_ids` - (Optional) A set of resource IDs of private DNS zones to associate with the private endpoint. If not set, no zone groups will be created and the private endpoint will not be associated with any private DNS zones. DNS records must be managed external to this module.
 - `application_security_group_associations` - (Optional) A map of resource IDs of application security groups to associate with the private endpoint. The map key is deliberately arbitrary to avoid issues where map keys maybe unknown at plan time.
@@ -373,23 +504,59 @@ variable "private_endpoints_manage_dns_zone_group" {
   nullable    = false
 }
 
+variable "provisioned_bandwidth_copy_speed" {
+  type        = string
+  default     = null
+  description = "(Optional) If this field is set on a snapshot and createOption is CopyStart, the snapshot will be copied at a quicker speed. Possible values are 'Enhanced' and 'None'."
+
+  validation {
+    condition     = var.provisioned_bandwidth_copy_speed == null || contains(["Enhanced", "None"], var.provisioned_bandwidth_copy_speed)
+    error_message = "The provisioned bandwidth copy speed must be either 'Enhanced', 'None', or null."
+  }
+}
+
 variable "public_network_access_enabled" {
   type        = bool
   default     = false
   description = "(Optional) Whether it is allowed to access the disk via public network. Defaults to `false`."
+  nullable    = false
+}
+
+variable "purchase_plan" {
+  type = object({
+    name           = string
+    product        = string
+    promotion_code = optional(string, null)
+    publisher      = string
+  })
+  default     = null
+  description = <<DESCRIPTION
+(Optional) The purchase plan for the disk.
+- `name` - The PLAN ID.
+- `product` - The product of the purchase plan.
+- `promotion_code` - (Optional) The promotion code for the purchase plan.
+- `publisher` - The publisher of the purchase plan.
+DESCRIPTION
 }
 
 variable "resource_types" {
   type = object({
-    authorization_locks            = optional(string, "Microsoft.Authorization/locks@2020-05-01")
-    authorization_role_assignments = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
+    authorization_locks                               = optional(string, "Microsoft.Authorization/locks@2020-05-01")
+    authorization_role_assignments                    = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
+    compute_disks                                     = optional(string, "Microsoft.Compute/disks@2026-03-02")
+    network_private_endpoints                         = optional(string, "Microsoft.Network/privateEndpoints@2025-05-01")
+    network_private_endpoints_private_dns_zone_groups = optional(string, "Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2025-05-01")
   })
   default     = {}
   description = <<DESCRIPTION
 Override the AzAPI resource types and API versions used by this module.
 
-- `authorization_locks` - Private endpoint management locks.
-- `authorization_role_assignments` - Private endpoint role assignments.
+- `authorization_locks` - Disk and private endpoint management locks.
+- `authorization_role_assignments` - Disk and private endpoint role assignments.
+- `compute_disks` - Resource type and API version for the managed disk.
+- `network_private_endpoints` - Resource type and API version for network private endpoints.
+- `network_private_endpoints_private_dns_zone_groups` - Resource type and API version for network private endpoints private DNS zone groups.
+
 DESCRIPTION
   nullable    = false
 }
@@ -414,6 +581,7 @@ DESCRIPTION
 
 variable "role_assignments" {
   type = map(object({
+    name                                   = optional(string, null)
     role_definition_id_or_name             = string
     principal_id                           = string
     description                            = optional(string, null)
@@ -425,30 +593,64 @@ variable "role_assignments" {
   }))
   default     = {}
   description = <<DESCRIPTION
-A map of role assignments to create on this resource. The map key is deliberately arbitrary to avoid issues where map keys maybe unknown at plan time.
+A map of role assignments to create on the managed disk. The map key is deliberately arbitrary to avoid issues where map keys maybe unknown at plan time.
 
+- `name` - (Optional) The name of the role assignment. If not set, a random UUID will be generated. Changing this forces the creation of a new resource.
 - `role_definition_id_or_name` - The ID or name of the role definition to assign to the principal.
 - `principal_id` - The ID of the principal to assign the role to.
-- `description` - The description of the role assignment.
+- `description` - (Optional) The description of the role assignment.
 - `skip_service_principal_aad_check` - If set to true, skips the Azure Active Directory check for the service principal in the tenant. Defaults to false.
-- `condition` - The condition which will be used to scope the role assignment.
-- `condition_version` - The version of the condition syntax. Valid values are '2.0'.
+- `condition` - (Optional) The condition which will be used to scope the role assignment.
+- `condition_version` - (Optional) The version of the condition syntax. Leave as `null` if you are not using a condition, if you are then valid values are '2.0'.
+- `delegated_managed_identity_resource_id` - (Optional) The delegated Azure Resource Id which contains a Managed Identity. Changing this forces a new resource to be created. This field is only used in cross-tenant scenario.
+- `principal_type` - (Optional) The type of the `principal_id`. Possible values are `User`, `Group` and `ServicePrincipal`. It is necessary to explicitly set this attribute when creating role assignments if the principal creating the assignment is constrained by ABAC rules that filters on the PrincipalType attribute.
 
 > Note: only set `skip_service_principal_aad_check` to true if you are assigning a role to a service principal.
 DESCRIPTION
   nullable    = false
+
+  validation {
+    condition = alltrue([
+      for _, v in var.role_assignments :
+      v.delegated_managed_identity_resource_id == null || can(provider::azapi::parse_resource_id("Microsoft.ManagedIdentity/userAssignedIdentities", v.delegated_managed_identity_resource_id))
+    ])
+    error_message = "Each `role_assignments[*].delegated_managed_identity_resource_id` must be a valid user-assigned managed identity resource ID, or null."
+  }
 }
 
-variable "secure_vm_disk_encryption_set_id" {
+variable "security_data_uri" {
   type        = string
   default     = null
-  description = "(Optional) The ID of the Disk Encryption Set which should be used to Encrypt this OS Disk when the Virtual Machine is a Confidential VM. Conflicts with `disk_encryption_set_id`. Changing this forces a new resource to be created."
+  description = "(Optional) The URI to the security data for the managed disk."
 }
 
-variable "security_type" {
+variable "security_metadata_uri" {
   type        = string
   default     = null
-  description = "(Optional) Security Type of the Managed Disk when it is used for a Confidential VM. Possible values are `ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey`, `ConfidentialVM_DiskEncryptedWithPlatformKey` and `ConfidentialVM_DiskEncryptedWithCustomerKey`. Changing this forces a new resource to be created."
+  description = "(Optional) The URI to the security metadata for the managed disk."
+}
+
+variable "security_profile" {
+  type = object({
+    secure_vm_disk_encryption_set_id = optional(string)
+    security_type                    = optional(string)
+  })
+  default     = null
+  description = <<DESCRIPTION
+The security profile of the managed disk when it is used for a Confidential VM.
+
+- `secure_vm_disk_encryption_set_id` - The ID of the Disk Encryption Set which should be used to Encrypt this OS Disk when the Virtual Machine is a Confidential VM. Conflicts with `disk_encryption_set_id`.
+- `security_type` - Security Type of the Managed Disk when it is used for a Confidential VM. Possible values are `ConfidentialVM_DiskEncryptedWithCustomerKey`, `ConfidentialVM_DiskEncryptedWithPlatformKey`, `ConfidentialVM_NonPersistedTPM`, `ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey`, `TrustedLaunch`. Changing this forces a new resource to be created."
+DESCRIPTION
+
+  validation {
+    condition     = var.security_profile == null ? true : var.security_profile.security_type == null ? true : contains(["ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey", "ConfidentialVM_DiskEncryptedWithPlatformKey", "ConfidentialVM_DiskEncryptedWithCustomerKey", "ConfidentialVM_NonPersistedTPM", "TrustedLaunch"], var.security_profile.security_type)
+    error_message = "Invalid security_type. Possible values are `ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey`, `ConfidentialVM_DiskEncryptedWithPlatformKey`, `ConfidentialVM_DiskEncryptedWithCustomerKey`, `ConfidentialVM_NonPersistedTPM` and `TrustedLaunch`."
+  }
+  validation {
+    condition     = var.security_profile == null ? true : var.security_profile.secure_vm_disk_encryption_set_id == null || can(provider::azapi::parse_resource_id("Microsoft.Compute/diskEncryptionSets", var.security_profile.secure_vm_disk_encryption_set_id))
+    error_message = "`security_profile.secure_vm_disk_encryption_set_id` must be a valid Disk Encryption Set resource ID, or null."
+  }
 }
 
 variable "source_resource_id" {
@@ -467,9 +669,45 @@ variable "storage_account_id" {
   type        = string
   default     = null
   description = "(Optional) The ID of the Storage Account where the `source_uri` is located. Required when `create_option` is set to `Import` or `ImportSecure`. Changing this forces a new resource to be created."
+
+  validation {
+    condition     = var.storage_account_id == null || can(provider::azapi::parse_resource_id("Microsoft.Storage/storageAccounts", var.storage_account_id))
+    error_message = "`storage_account_id` must be a valid Storage Account resource ID, or null."
+  }
 }
 
-# tflint-ignore: terraform_unused_declarations
+variable "supported_capabilities" {
+  type = object({
+    accelerated_network       = optional(bool)
+    architecture              = optional(string)
+    disk_controller_types     = optional(string)
+    supported_security_option = optional(string)
+  })
+  default     = null
+  description = <<DESCRIPTION
+(Optional) Supported capabilities of the Managed Disk.
+- `accelerated_network` - (Optional) Indicates if accelerated networking is supported.
+- `architecture` - (Optional) The architecture of the managed disk. Possible values are `Arm64` and `x64`
+- `disk_controller_types` - (Optional) Supported disk controllers, as an ARM string such as `SCSI` or `SCSI, NVME`.
+- `supported_security_option` - (Optional) Supported security option: `TrustedLaunchAndConfidentialVMSupported` or `TrustedLaunchSupported`.
+DESCRIPTION
+
+  validation {
+    condition     = var.supported_capabilities == null ? true : var.supported_capabilities.architecture == null ? true : contains(["Arm64", "x64"], var.supported_capabilities.architecture)
+    error_message = "The architecture must be either 'Arm64' or 'x64' if specified."
+  }
+  validation {
+    condition     = var.supported_capabilities == null ? true : var.supported_capabilities.supported_security_option == null ? true : contains(["TrustedLaunchAndConfidentialVMSupported", "TrustedLaunchSupported"], var.supported_capabilities.supported_security_option)
+    error_message = "The supported security option must be either 'TrustedLaunchAndConfidentialVMSupported' or 'TrustedLaunchSupported' if specified."
+  }
+}
+
+variable "supports_hibernation" {
+  type        = bool
+  default     = null
+  description = "(Optional) Specifies if hibernation is supported for the Managed Disk. Changing this forces a new resource to be created."
+}
+
 variable "tags" {
   type        = map(string)
   default     = null
@@ -500,14 +738,14 @@ Default per-operation timeouts applied to every `azapi` resource managed by the 
 DESCRIPTION
 }
 
-variable "trusted_launch_enabled" {
-  type        = bool
-  default     = null
-  description = "(Optional) Specifies if Trusted Launch is enabled for the Managed Disk. Changing this forces a new resource to be created."
-}
-
 variable "upload_size_bytes" {
   type        = number
   default     = null
   description = "(Optional) Specifies the size of the managed disk to create in bytes. Required when `create_option` is `Upload`. The value must be equal to the source disk to be copied in bytes. Source disk size could be calculated with `ls -l` or `wc -c`. More information can be found at [Copy a managed disk](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disks-upload-vhd-to-managed-disk-cli#copy-a-managed-disk). Changing this forces a new resource to be created."
+}
+
+variable "zone" {
+  type        = string
+  default     = null
+  description = "(Optional) Specifies the Availability Zone in which this Disk should be located. Changing this property forces a new resource to be created.  Note that the availability zone number here are the logical availability zone in your Azure subscription. Different subscriptions might have a different mapping of the physical zone and logical zone. To understand more, please refer to [Physical and logical availability zones](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview?tabs=azure-cli#physical-and-logical-availability-zones) and [Distribute VMs and disks across availability zones](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-high-availability#distribute-vms-and-disks-across-availability-zones)"
 }
