@@ -1,14 +1,14 @@
 output "location" {
   description = "The deployment region."
-  value       = module.disk.location
+  value       = var.location
 }
 
-output "resource" {
-  description = "This is the full output for the resource."
-  value       = module.disk.resource
+output "resource_id" {
+  description = "The managed disk resource ID."
+  value       = module.disk.resource_id
 }
 
 output "resource_group_name" {
   description = "The name of the Resource Group."
-  value       = module.disk.resource_group_name
+  value       = azapi_resource.resource_group.name
 }

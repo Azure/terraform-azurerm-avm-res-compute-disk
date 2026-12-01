@@ -1,17 +1,20 @@
-mock_provider "azurerm" {
-  mock_resource "azurerm_managed_disk" {
+mock_provider "azapi" {
+  mock_resource "azapi_resource" {
     defaults = {
       id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Compute/disks/disk-unit"
+      output = {
+        properties = {
+          customDnsConfigs = []
+          networkInterfaces = [{
+            id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/networkInterfaces/nic-unit"
+          }]
+        }
+      }
     }
   }
-  mock_resource "azurerm_private_endpoint" {
-    defaults = {
-      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/privateEndpoints/pep-unit"
-    }
+  mock_data "azapi_resource" {
+    defaults = { output = { private_ip_address = "10.0.0.4" } }
   }
-}
-
-mock_provider "azapi" {
   mock_data "azapi_resource_list" {
     defaults = {
       output = {
@@ -31,22 +34,19 @@ mock_provider "azapi" {
 
 mock_provider "random" {
   mock_resource "random_uuid" {
-    defaults = {
-      result = "22222222-2222-4222-8222-222222222222"
-    }
+    defaults = { result = "22222222-2222-4222-8222-222222222222" }
   }
 }
 
 variables {
-  create_option        = "Empty"
-  location             = "uksouth"
-  name                 = "disk-unit"
-  resource_group_name  = "rg-unit"
-  storage_account_type = "Standard_LRS"
-  zone                 = "1"
-  disk_access_id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Compute/diskAccesses/access-unit"
-  disk_size_gb         = 32
-  enable_telemetry     = false
+  create_option    = "Empty"
+  location         = "uksouth"
+  name             = "disk-unit"
+  parent_id        = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit"
+  sku_name         = "Standard_LRS"
+  disk_size_gb     = 32
+  disk_access_id   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Compute/diskAccesses/access-unit"
+  enable_telemetry = false
 }
 
 run "omitted_endpoints" {
@@ -54,169 +54,70 @@ run "omitted_endpoints" {
 
   assert {
     condition = (
-      length(azurerm_private_endpoint.this_managed_dns_zone_groups) == 0 &&
-      length(azurerm_private_endpoint.this_unmanaged_dns_zone_groups) == 0 &&
+      length(azapi_resource.private_endpoints) == 0 &&
+      length(azapi_resource.private_endpoints_unmanaged_dns_zone_groups) == 0 &&
       length(azapi_resource.private_endpoint_locks) == 0 &&
       length(azapi_resource.private_endpoint_role_assignments) == 0 &&
-      length(random_uuid.private_endpoint_role_assignments) == 0 &&
-      length(data.azapi_resource_list.private_endpoint_role_definitions) == 0 &&
-      length(azurerm_private_endpoint_application_security_group_association.this) == 0
+      length(data.azapi_resource_list.role_definitions) == 0 &&
+      azapi_resource.this.body.properties.creationData.createOption == "Empty" &&
+      azapi_resource.this.body.properties.publicNetworkAccess == "Disabled" &&
+      azapi_resource.this.body.properties.creationData.logicalSectorSize == null &&
+      azapi_resource.this.body.zones == null
     )
-    error_message = "Omitting private_endpoints must create no endpoints or endpoint extension resources."
+    error_message = "An empty disk must use ARM property names, omit SKU-specific settings, and create no private endpoint extensions by default."
   }
 }
 
 run "null_endpoints" {
   command = apply
-
   variables {
     private_endpoints = null
   }
-
   assert {
-    condition = (
-      length(azurerm_private_endpoint.this_managed_dns_zone_groups) == 0 &&
-      length(azurerm_private_endpoint.this_unmanaged_dns_zone_groups) == 0 &&
-      length(azapi_resource.private_endpoint_locks) == 0 &&
-      length(azapi_resource.private_endpoint_role_assignments) == 0 &&
-      length(data.azapi_resource_list.private_endpoint_role_definitions) == 0
-    )
-    error_message = "An explicit null private_endpoints input must retain the empty-map default."
+    condition     = length(output.private_endpoints) == 0
+    error_message = "Explicit null endpoints must retain the empty-map default."
   }
 }
 
 run "managed_defaults_and_nulls" {
   command = apply
-
   variables {
-    lock = {
-      kind = "ReadOnly"
-    }
-    tags = {
-      root = "not-inherited"
-    }
-    private_endpoints = {
-      omitted = {
-        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        ip_configurations = {
-          static = {
-            name               = "static"
-            private_ip_address = "10.0.0.4"
-          }
-        }
-      }
-      nulls = {
-        name                                    = null
-        role_assignments                        = null
-        lock                                    = null
-        tags                                    = null
-        subnet_resource_id                      = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        subresource_name                        = null
-        private_dns_zone_group_name             = null
-        private_dns_zone_resource_ids           = null
-        application_security_group_associations = null
-        private_service_connection_name         = null
-        network_interface_name                  = null
-        location                                = null
-        resource_group_name                     = null
-        ip_configurations = {
-          static = {
-            name               = "static"
-            private_ip_address = "10.0.0.5"
-            member_name        = null
-          }
-        }
-      }
-    }
-  }
-
-  assert {
-    condition = (
-      length(azurerm_private_endpoint.this_managed_dns_zone_groups) == 2 &&
-      length(azurerm_private_endpoint.this_unmanaged_dns_zone_groups) == 0 &&
-      alltrue([for endpoint in azurerm_private_endpoint.this_managed_dns_zone_groups :
-        endpoint.name == "pep-disk-unit" &&
-        endpoint.location == "uksouth" &&
-        endpoint.resource_group_name == "rg-unit" &&
-        endpoint.tags == null &&
-        endpoint.custom_network_interface_name == null &&
-        length(endpoint.private_dns_zone_group) == 0 &&
-        endpoint.private_service_connection[0].name == "pse-disk-unit" &&
-        endpoint.private_service_connection[0].private_connection_resource_id == var.disk_access_id &&
-        endpoint.private_service_connection[0].is_manual_connection == false &&
-        endpoint.private_service_connection[0].subresource_names == tolist(["disks"]) &&
-        endpoint.ip_configuration[0].subresource_name == "disks" &&
-        endpoint.ip_configuration[0].member_name == "disks"
-      ])
-    )
-    error_message = "Omitted and null endpoint settings must retain existing managed-DNS addresses and disk-specific defaults."
-  }
-  assert {
-    condition = (
-      length(azapi_resource.private_endpoint_locks) == 0 &&
-      length(azapi_resource.private_endpoint_role_assignments) == 0 &&
-      length(random_uuid.private_endpoint_role_assignments) == 0 &&
-      length(data.azapi_resource_list.private_endpoint_role_definitions) == 0
-    )
-    error_message = "The root lock and tags must not create or configure endpoint locks or role assignments."
-  }
-}
-
-run "unmanaged_defaults_and_associations" {
-  command = apply
-
-  variables {
-    private_endpoints_manage_dns_zone_group = false
+    lock = { kind = "CanNotDelete" }
+    tags = { scenario = "unit" }
     private_endpoints = {
       endpoint = {
-        subnet_resource_id              = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        subresource_name                = null
-        role_assignments                = null
-        lock                            = null
-        tags                            = null
-        ip_configurations               = null
-        private_dns_zone_resource_ids   = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"]
-        private_service_connection_name = null
-        application_security_group_associations = {
-          app = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/applicationSecurityGroups/asg-unit"
+        name                          = null
+        role_assignments              = null
+        lock                          = null
+        tags                          = null
+        subnet_resource_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
+        subresource_name              = null
+        private_dns_zone_resource_ids = null
+        ip_configurations = {
+          static = { name = "static", private_ip_address = "10.0.0.4", member_name = null }
         }
       }
     }
   }
-
   assert {
     condition = (
-      length(azurerm_private_endpoint.this_managed_dns_zone_groups) == 0 &&
-      length(azurerm_private_endpoint.this_unmanaged_dns_zone_groups) == 1 &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].name == "pep-disk-unit" &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].location == "uksouth" &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].resource_group_name == "rg-unit" &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].tags == null &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].private_service_connection[0].name == "pse-disk-unit" &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].private_service_connection[0].subresource_names == tolist(["disks"]) &&
-      length(azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].private_dns_zone_group) == 0 &&
-      length(azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].ip_configuration) == 0
+      azapi_resource.private_endpoints["endpoint"].body.properties.privateLinkServiceConnections[0].properties.privateLinkServiceId == var.disk_access_id &&
+      azapi_resource.private_endpoints["endpoint"].body.properties.privateLinkServiceConnections[0].properties.groupIds[0] == "disks" &&
+      azapi_resource.private_endpoints["endpoint"].body.properties.ipConfigurations[0].properties.memberName == "disks" &&
+      azapi_resource.private_endpoints["endpoint"].tags == var.tags &&
+      azapi_resource.private_endpoint_locks["endpoint"].body.properties.level == "CanNotDelete" &&
+      azapi_resource.lock[0].name == "lock-CanNotDelete" &&
+      length(azapi_resource.private_dns_zone_groups) == 0 &&
+      output.private_endpoints["endpoint"].private_service_connection[0].private_connection_resource_id == var.disk_access_id &&
+      output.private_endpoints["endpoint"].private_service_connection[0].private_ip_address == "10.0.0.4"
     )
-    error_message = "Unmanaged-DNS endpoints must retain their existing address, defaults, and externally managed DNS groups."
-  }
-  assert {
-    condition = (
-      azurerm_private_endpoint_application_security_group_association.this["endpoint-app"].private_endpoint_id == azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].id &&
-      output.private_endpoints["endpoint"].id == azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].id &&
-      length(azapi_resource.private_endpoint_locks) == 0 &&
-      length(azapi_resource.private_endpoint_role_assignments) == 0
-    )
-    error_message = "The existing association address and output must use the selected unmanaged-DNS endpoint."
+    error_message = "Private endpoints must target Disk Access, default to disks, inherit tags/locks and return the NIC private IP."
   }
 }
 
 run "managed_explicit_settings" {
   command = apply
-
   variables {
-    tags = {
-      root = "not-inherited"
-    }
     private_endpoints = {
       endpoint = {
         name                            = "pep-custom"
@@ -228,268 +129,195 @@ run "managed_explicit_settings" {
         private_service_connection_name = "connection-custom"
         private_dns_zone_group_name     = "dns-custom"
         private_dns_zone_resource_ids   = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"]
-        tags = {
-          endpoint = "only"
-        }
+        tags                            = {}
         ip_configurations = {
-          static = {
-            name               = "ip-custom"
-            private_ip_address = "10.0.0.6"
-            member_name        = "custom-member"
-          }
+          static = { name = "ip-custom", private_ip_address = "10.0.0.6", member_name = "custom-member" }
         }
-        lock = {
-          kind  = "CanNotDelete"
-          name  = "lock-custom"
-          notes = "Keep this endpoint."
-        }
-        role_assignments = {
-          named = {
-            name                                   = "33333333-3333-4333-8333-333333333333"
-            role_definition_id_or_name             = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
-            principal_id                           = "11111111-1111-4111-8111-111111111111"
-            principal_type                         = "Group"
-            skip_service_principal_aad_check       = true
-            description                            = "Endpoint reader."
-            condition                              = "@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'example'"
-            condition_version                      = "2.0"
-            delegated_managed_identity_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.ManagedIdentity/userAssignedIdentities/identity-unit"
-          }
-          generated = {
-            name                             = null
-            role_definition_id_or_name       = "Reader"
-            principal_id                     = "44444444-4444-4444-8444-444444444444"
-            skip_service_principal_aad_check = true
-          }
-        }
+        lock = { kind = "ReadOnly", name = "lock-custom", notes = "Keep this endpoint." }
         application_security_group_associations = {
           app = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/applicationSecurityGroups/asg-unit"
         }
+        role_assignments = {
+          named = {
+            name                             = "33333333-3333-4333-8333-333333333333"
+            role_definition_id_or_name       = "rEaDeR"
+            principal_id                     = "11111111-1111-4111-8111-111111111111"
+            skip_service_principal_aad_check = true
+            description                      = "Endpoint reader."
+          }
+        }
       }
     }
   }
-
   assert {
     condition = (
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].name == "pep-custom" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].location == "ukwest" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].resource_group_name == "rg-endpoint" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].custom_network_interface_name == "nic-custom" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].tags == tomap({ endpoint = "only" }) &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].private_service_connection[0].name == "connection-custom" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].private_service_connection[0].subresource_names == tolist(["custom-subresource"]) &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].ip_configuration[0].subresource_name == "custom-subresource" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].ip_configuration[0].member_name == "custom-member" &&
-      azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].private_dns_zone_group[0].name == "dns-custom" &&
-      azurerm_private_endpoint_application_security_group_association.this["endpoint-app"].private_endpoint_id == azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].id
-    )
-    error_message = "Managed-DNS endpoints must bind the canonical fields without changing existing endpoint-specific settings."
-  }
-  assert {
-    condition = (
-      azapi_resource.private_endpoint_locks["endpoint"].name == "lock-custom" &&
-      azapi_resource.private_endpoint_locks["endpoint"].parent_id == azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].id &&
-      azapi_resource.private_endpoint_locks["endpoint"].type == "Microsoft.Authorization/locks@2020-05-01" &&
-      azapi_resource.private_endpoint_locks["endpoint"].body.properties.level == "CanNotDelete" &&
-      azapi_resource.private_endpoint_locks["endpoint"].body.properties.notes == "Keep this endpoint."
-    )
-    error_message = "Explicit endpoint lock settings must create the requested lock, including its name and notes."
-  }
-  assert {
-    condition = (
-      length(azapi_resource.private_endpoint_role_assignments) == 2 &&
+      azapi_resource.private_endpoints["endpoint"].parent_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-endpoint" &&
+      azapi_resource.private_endpoints["endpoint"].body.properties.customNetworkInterfaceName == "nic-custom" &&
+      azapi_resource.private_endpoints["endpoint"].body.properties.ipConfigurations[0].properties.memberName == "custom-member" &&
+      azapi_resource.private_endpoints["endpoint"].body.properties.applicationSecurityGroups[0].id == var.private_endpoints["endpoint"].application_security_group_associations.app &&
+      length(azapi_resource.private_endpoints["endpoint"].tags) == 0 &&
+      azapi_resource.private_dns_zone_groups["endpoint"].name == "dns-custom" &&
+      azapi_resource.private_dns_zone_groups["endpoint"].body.properties.privateDnsZoneConfigs[0].properties.privateDnsZoneId == one(var.private_endpoints["endpoint"].private_dns_zone_resource_ids) &&
+      azapi_resource.private_endpoint_locks["endpoint"].body.properties.notes == "Keep this endpoint." &&
       azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].name == "33333333-3333-4333-8333-333333333333" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].parent_id == azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].id &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].type == "Microsoft.Authorization/roleAssignments@2022-04-01" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.principalId == "11111111-1111-4111-8111-111111111111" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.principalType == "Group" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.description == "Endpoint reader." &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.condition == var.private_endpoints["endpoint"].role_assignments["named"].condition &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.conditionVersion == "2.0" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.delegatedManagedIdentityResourceId == var.private_endpoints["endpoint"].role_assignments["named"].delegated_managed_identity_resource_id &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "generated"])].name == "22222222-2222-4222-8222-222222222222" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "generated"])].body.properties.principalType == "ServicePrincipal" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "generated"])].body.properties.roleDefinitionId == azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.roleDefinitionId
+      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.principalType == "ServicePrincipal" &&
+      endswith(azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "named"])].body.properties.roleDefinitionId, "/acdd72a7-3385-48ef-bd42-f606fba81ae7") &&
+      output.private_endpoints["endpoint"].network_interface[0].name == "nic-unit"
     )
-    error_message = "Endpoint role assignments must bind every declared field and resolve role names as well as IDs."
+    error_message = "Explicit endpoint fields, DNS, ASGs, empty tags, notes, named assignments and case-insensitive role resolution must be preserved."
   }
 }
 
-run "unmanaged_explicit_settings" {
+run "unmanaged_dns_and_disabled_lock" {
   command = apply
-
   variables {
     private_endpoints_manage_dns_zone_group = false
-    resource_types                          = null
-    ignore_body_changes                     = null
-    retry                                   = null
-    timeouts                                = null
+    lock                                    = { kind = "CanNotDelete" }
     private_endpoints = {
       endpoint = {
-        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        subresource_name   = "custom-subresource"
-        ip_configurations = {
-          static = {
-            name               = "static"
-            private_ip_address = "10.0.0.7"
-            member_name        = "custom-member"
-          }
-        }
-        lock = {
-          kind  = "ReadOnly"
-          name  = null
-          notes = null
-        }
-        role_assignments = {
-          reader = {
-            role_definition_id_or_name = "Reader"
-            principal_id               = "11111111-1111-4111-8111-111111111111"
-          }
-          conditional = {
-            role_definition_id_or_name = "Reader"
-            principal_id               = "44444444-4444-4444-8444-444444444444"
-            condition                  = "@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'example'"
-          }
-        }
+        subnet_resource_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
+        private_dns_zone_resource_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"]
+        lock                          = { kind = "None" }
       }
     }
   }
-
   assert {
     condition = (
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].private_service_connection[0].subresource_names == tolist(["custom-subresource"]) &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].ip_configuration[0].subresource_name == "custom-subresource" &&
-      azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].ip_configuration[0].member_name == "custom-member" &&
-      azapi_resource.private_endpoint_locks["endpoint"].parent_id == azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].id &&
-      azapi_resource.private_endpoint_locks["endpoint"].name == "lock-ReadOnly" &&
-      azapi_resource.private_endpoint_locks["endpoint"].body.properties.notes == null &&
-      data.azapi_resource_list.private_endpoint_role_definitions["endpoint"].parent_id == azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].id &&
-      alltrue([for assignment in azapi_resource.private_endpoint_role_assignments : assignment.parent_id == azurerm_private_endpoint.this_unmanaged_dns_zone_groups["endpoint"].id])
+      length(azapi_resource.private_endpoints) == 0 &&
+      length(azapi_resource.private_endpoints_unmanaged_dns_zone_groups) == 1 &&
+      length(azapi_resource.private_dns_zone_groups) == 0 &&
+      length(azapi_resource.private_endpoint_locks) == 0 &&
+      length(output.private_endpoints["endpoint"].private_dns_zone_group) == 0 &&
+      output.private_endpoints["endpoint"].id == azapi_resource.private_endpoints_unmanaged_dns_zone_groups["endpoint"].id
     )
-    error_message = "Both endpoint branches must apply the new fields and scope extensions to the selected endpoint."
-  }
-  assert {
-    condition = (
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].body.properties.principalType == null &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].body.properties.description == null &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].body.properties.condition == null &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].body.properties.conditionVersion == null &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].body.properties.delegatedManagedIdentityResourceId == null &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "conditional"])].body.properties.conditionVersion == "2.0"
-    )
-    error_message = "Nullable role assignment settings must remain null, except a supplied condition defaults to syntax version 2.0."
+    error_message = "Unmanaged DNS must select the existing unmanaged endpoint address without creating DNS groups; None disables inherited endpoint locks."
   }
 }
 
-run "member_fallback_and_disabled_lock" {
+run "root_roles_and_controls" {
   command = apply
-
   variables {
-    private_endpoints = {
-      endpoint = {
-        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        subresource_name   = "custom-subresource"
-        ip_configurations = {
-          omitted = {
-            name               = "omitted"
-            private_ip_address = "10.0.0.8"
-          }
-          nulls = {
-            name               = "nulls"
-            private_ip_address = "10.0.0.9"
-            member_name        = null
-          }
-        }
-        lock = {
-          kind  = "None"
-          name  = "not-created"
-          notes = "not-created"
-        }
-      }
-    }
-  }
-
-  assert {
-    condition = (
-      alltrue([for ip in azurerm_private_endpoint.this_managed_dns_zone_groups["endpoint"].ip_configuration : ip.member_name == "custom-subresource"]) &&
-      length(azapi_resource.private_endpoint_locks) == 0
-    )
-    error_message = "Omitted or null members must follow the selected subresource, and a None lock must create no resource."
-  }
-}
-
-run "azapi_controls" {
-  command = apply
-
-  variables {
-    resource_types = {
-      authorization_locks            = "Microsoft.Authorization/locks@2017-04-01"
-      authorization_role_assignments = "Microsoft.Authorization/roleAssignments@2020-10-01-preview"
-    }
     retry = {
-      error_message_regex  = ["AuthorizationFailed"]
+      error_message_regex  = ["ScopeLocked"]
       interval_seconds     = 10
       max_interval_seconds = 30
     }
-    timeouts = {
-      create = "30m"
-      read   = "5m"
-      update = "20m"
-      delete = "10m"
-    }
+    timeouts = { create = "30m", read = "5m", update = "20m", delete = "10m" }
     ignore_body_changes = {
-      authorization_locks            = ["properties.notes"]
+      compute_disks                  = ["properties.tier"]
       authorization_role_assignments = ["properties.description"]
     }
+    resource_types = { compute_disks = "Microsoft.Compute/disks@2025-01-02" }
+    role_assignments = {
+      reader = {
+        name                       = "33333333-3333-4333-8333-333333333333"
+        role_definition_id_or_name = "/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+        principal_id               = "11111111-1111-4111-8111-111111111111"
+        condition                  = "@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'example'"
+      }
+    }
+    public_network_access_enabled = true
+    supported_capabilities        = { accelerated_network = true }
+    encryption                    = {}
+    security_profile              = {}
+  }
+  assert {
+    condition = (
+      azapi_resource.this.type == var.resource_types.compute_disks &&
+      azapi_resource.this.retry.interval_seconds == 10 &&
+      azapi_resource.this.timeouts.create == "30m" &&
+      azapi_resource.role_assignments["reader"].timeouts.update == "20m" &&
+      azapi_resource.role_assignments["reader"].name == "33333333-3333-4333-8333-333333333333" &&
+      azapi_resource.role_assignments["reader"].body.properties.conditionVersion == "2.0" &&
+      startswith(azapi_resource.role_assignments["reader"].body.properties.roleDefinitionId, "/subscriptions/00000000-0000-0000-0000-000000000000/") &&
+      azapi_resource.this.body.properties.publicNetworkAccess == "Enabled" &&
+      azapi_resource.this.body.properties.supportedCapabilities.acceleratedNetwork
+    )
+    error_message = "The migrated disk must forward AzAPI controls, encode public access as an ARM enum, accept omitted nested options and qualify role IDs."
+  }
+}
+
+run "encryption_settings_mapping" {
+  command = apply
+  variables {
+    encryption_settings = {
+      disk_encryption_key = {
+        secret_url      = "https://vault-unit.vault.azure.net/secrets/disk-key/version"
+        source_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.KeyVault/vaults/vault-unit"
+      }
+      encryption_settings_version = "1.1"
+    }
+  }
+  assert {
+    condition = (
+      length(azapi_resource.this.body.properties.encryptionSettingsCollection.encryptionSettings) == 1 &&
+      azapi_resource.this.body.properties.encryptionSettingsCollection.enabled &&
+      azapi_resource.this.body.properties.encryptionSettingsCollection.encryptionSettings[0].diskEncryptionKey.secretUrl == var.encryption_settings.disk_encryption_key.secret_url &&
+      azapi_resource.this.body.properties.encryptionSettingsCollection.encryptionSettings[0].diskEncryptionKey.sourceVault.id == var.encryption_settings.disk_encryption_key.source_vault_id &&
+      azapi_resource.this.body.properties.encryptionSettingsCollection.encryptionSettings[0].keyEncryptionKey == null &&
+      azapi_resource.this.body.properties.encryptionSettingsCollection.encryptionSettingsVersion == "1.1"
+    )
+    error_message = "The encryption settings object must map into a one-item ARM array, keeping absent keys null."
+  }
+}
+
+run "disabled_encryption_settings" {
+  command = apply
+  variables {
+    encryption_settings = { enabled = false }
+  }
+  assert {
+    condition = (
+      !azapi_resource.this.body.properties.encryptionSettingsCollection.enabled &&
+      length(azapi_resource.this.body.properties.encryptionSettingsCollection.encryptionSettings) == 0
+    )
+    error_message = "Disabling Azure Disk Encryption without keys must not emit an empty key object."
+  }
+}
+
+run "elastic_san_snapshot" {
+  command = apply
+  variables {
+    create_option           = "CopyFromSanSnapshot"
+    elastic_san_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.ElasticSan/elasticSans/san-unit/volumeGroups/group-unit/snapshots/snapshot-unit"
+  }
+  assert {
+    condition     = azapi_resource.this.body.properties.creationData.elasticSanResourceId == var.elastic_san_resource_id
+    error_message = "A volume-group snapshot ID must be accepted and forwarded to ARM."
+  }
+}
+
+run "reject_missing_disk_access" {
+  command = plan
+  variables {
+    disk_access_id = null
     private_endpoints = {
       endpoint = {
         subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        lock = {
-          kind = "CanNotDelete"
-        }
-        role_assignments = {
-          reader = {
-            role_definition_id_or_name = "Reader"
-            principal_id               = "11111111-1111-4111-8111-111111111111"
-          }
-        }
       }
     }
   }
+  expect_failures = [azapi_resource.this]
+}
 
-  assert {
-    condition = (
-      azapi_resource.private_endpoint_locks["endpoint"].type == var.resource_types.authorization_locks &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].type == var.resource_types.authorization_role_assignments &&
-      azapi_resource.private_endpoint_locks["endpoint"].retry.interval_seconds == 10 &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].retry.max_interval_seconds == 30 &&
-      data.azapi_resource_list.private_endpoint_role_definitions["endpoint"].retry.error_message_regex == tolist(["AuthorizationFailed"]) &&
-      azapi_resource.private_endpoint_locks["endpoint"].timeouts.create == "30m" &&
-      azapi_resource.private_endpoint_locks["endpoint"].timeouts.delete == "10m" &&
-      azapi_resource.private_endpoint_role_assignments[jsonencode(["endpoint", "reader"])].timeouts.update == "20m" &&
-      data.azapi_resource_list.private_endpoint_role_definitions["endpoint"].timeouts.read == "5m"
-    )
-    error_message = "Resource type, retry, and timeout controls must reach endpoint extensions and role lookup."
+run "reject_missing_empty_disk_size" {
+  command = plan
+  variables {
+    disk_size_gb = null
   }
+  expect_failures = [azapi_resource.this]
 }
 
 run "reject_invalid_subnet" {
   command = plan
-
   variables {
-    private_endpoints = {
-      endpoint = {
-        subnet_resource_id = "not-a-subnet-id"
-      }
-    }
+    private_endpoints = { endpoint = { subnet_resource_id = "not-a-subnet-id" } }
   }
-
   expect_failures = [var.private_endpoints]
 }
 
 run "reject_invalid_dns_zone" {
   command = plan
-
   variables {
     private_endpoints = {
       endpoint = {
@@ -498,65 +326,46 @@ run "reject_invalid_dns_zone" {
       }
     }
   }
-
   expect_failures = [var.private_endpoints]
 }
 
 run "reject_invalid_security_group" {
   command = plan
-
   variables {
     private_endpoints = {
       endpoint = {
-        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        application_security_group_associations = {
-          app = "not-an-asg-id"
-        }
+        subnet_resource_id                      = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
+        application_security_group_associations = { app = "not-an-asg-id" }
       }
     }
   }
-
   expect_failures = [var.private_endpoints]
 }
 
 run "reject_invalid_delegated_identity" {
   command = plan
-
   variables {
-    private_endpoints = {
-      endpoint = {
-        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        role_assignments = {
-          reader = {
-            role_definition_id_or_name             = "Reader"
-            principal_id                           = "11111111-1111-4111-8111-111111111111"
-            delegated_managed_identity_resource_id = "not-a-managed-identity-id"
-          }
-        }
+    role_assignments = {
+      reader = {
+        role_definition_id_or_name             = "Reader"
+        principal_id                           = "11111111-1111-4111-8111-111111111111"
+        delegated_managed_identity_resource_id = "not-an-identity-id"
       }
     }
   }
-
-  expect_failures = [var.private_endpoints]
+  expect_failures = [var.role_assignments]
 }
 
 run "reject_condition_version_without_condition" {
   command = plan
-
   variables {
-    private_endpoints = {
-      endpoint = {
-        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-unit/providers/Microsoft.Network/virtualNetworks/vnet-unit/subnets/default"
-        role_assignments = {
-          reader = {
-            role_definition_id_or_name = "Reader"
-            principal_id               = "11111111-1111-4111-8111-111111111111"
-            condition_version          = "2.0"
-          }
-        }
+    role_assignments = {
+      reader = {
+        role_definition_id_or_name = "Reader"
+        principal_id               = "11111111-1111-4111-8111-111111111111"
+        condition_version          = "2.0"
       }
     }
   }
-
-  expect_failures = [azapi_resource.private_endpoint_role_assignments]
+  expect_failures = [azapi_resource.role_assignments]
 }
