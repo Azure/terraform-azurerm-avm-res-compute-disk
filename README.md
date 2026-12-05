@@ -9,40 +9,64 @@
 
 ## Private endpoint compatibility
 
-Private endpoint role assignments and locks are now applied rather than ignored. Existing callers that supplied these settings will create the corresponding resources on their next apply; omitted or null settings still create none.
+Private endpoints target the consumer-supplied Disk Access resource (`disk_access_id`), not the managed disk. Their default subresource and IP configuration member are `disks`.
 
-The default private endpoint subresource and IP configuration member remain `disks`. Changing `subresource_name` or an IP configuration's `member_name` replaces the private endpoint, including when an older version silently discarded a non-default value for either attribute. Endpoint names, tags, resource addresses, and the `resource_group_name` input's resource group **name** semantics are unchanged.
+Private endpoint role assignments and locks are applied rather than ignored. A disk lock is inherited by private endpoints unless an endpoint supplies its own lock; `lock = { kind = "None" }` disables inheritance for that endpoint. Endpoint tags inherit module tags unless overridden, and an empty map explicitly disables tags.
+
+Changing the subnet, connection or static IP configuration replaces the private endpoint. The endpoint `resource_group_name` attribute retains its legacy resource group **name** semantics within the disk's subscription.
+
+## Examples
+
+- [Defaults](./examples/defaults): required inputs, empty-disk size, and a Disk Access setup dependency; other feature inputs use module defaults.
+- [WAF-aligned](./examples/waf-aligned): Premium ZRS, private import/export with DNS, Entra ID authentication, tags and management locks. Its documentation explains the workload-level responsibilities that remain.
+- [Customer-managed encryption](./examples/encrypted-disk): a Key Vault key, encryption identity and Disk Encryption Set, all authored with AzAPI.
+- [Public endpoint](./examples/public-endpoint): an explicitly non-WAF public-network scenario with a disk-scoped Reader assignment.
+
+Examples use location and telemetry controls independently of disk feature configuration and do not require interactive Terraform input. The private example previously at `examples/default` is now `examples/waf-aligned`; do not move a live example state automatically when changing directories.
+
+## AzAPI migration
+
+This is a breaking input/output migration. Supply the resource group ID as `parent_id` instead of `resource_group_name`, and `sku_name` instead of `storage_account_type`. Use `encryption.disk_encryption_set_id`, `image_reference`, `gallery_image_reference`, `extended_location` and `security_profile` for the corresponding formerly flat inputs. Outputs now expose discrete `name`, `resource_id` and `private_endpoints` values rather than the entire provider resource; read the deployment location and parent scope from the inputs.
+
+`zone` can be omitted for regional or ZRS disks. `logical_sector_size` defaults to null so normal Premium/Standard SSD disks do not send an Ultra/Premium SSD v2-only setting. Supported capability controller and security-option values are ARM strings, not lists.
+
+The existing `moved` and `removed` blocks describe the intended in-place state path. They do not prove zero replacement. Before upgrading production, back up state, test the migration against applied AzureRM state, inspect the plan for unintended destroys/replacements, apply it and require an empty second plan. Private DNS zone groups were inline AzureRM blocks and become separate AzAPI resources; existing groups need explicit import, for example:
+
+```powershell
+terraform import 'azapi_resource.private_dns_zone_groups["primary"]' '/subscriptions/<subscription>/resourceGroups/<group>/providers/Microsoft.Network/privateEndpoints/<endpoint>/privateDnsZoneGroups/default'
+```
+
+Prefix the address with the actual module path when the module is nested. No real-Azure upgrade test is implied by these instructions.
 
 <!-- markdownlint-disable MD033 -->
 ## Requirements
 
 The following requirements are needed by this module:
 
-- <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) (>= 1.9, < 2.0)
+- <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) (>= 1.11, < 2.0)
 
 - <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) (~> 2.12)
 
-- <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) (~> 4.0)
-
-- <a name="requirement_random"></a> [random](#requirement\_random) (~> 3.0)
+- <a name="requirement_random"></a> [random](#requirement\_random) (>= 3.5.0, < 4.0)
 
 ## Resources
 
 The following resources are used by this module:
 
+- [azapi_resource.lock](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource.private_dns_zone_groups](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [azapi_resource.private_endpoint_locks](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [azapi_resource.private_endpoint_role_assignments](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource.private_endpoints](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource.private_endpoints_unmanaged_dns_zone_groups](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource.role_assignments](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [azapi_resource.telemetry](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
-- [azurerm_managed_disk.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/managed_disk) (resource)
-- [azurerm_management_lock.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/management_lock) (resource)
-- [azurerm_private_endpoint.this_managed_dns_zone_groups](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/private_endpoint) (resource)
-- [azurerm_private_endpoint.this_unmanaged_dns_zone_groups](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/private_endpoint) (resource)
-- [azurerm_private_endpoint_application_security_group_association.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/private_endpoint_application_security_group_association) (resource)
-- [azurerm_role_assignment.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) (resource)
+- [azapi_resource.this](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [random_uuid.private_endpoint_role_assignments](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/uuid) (resource)
 - [terraform_data.telemetry](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) (resource)
 - [azapi_client_config.telemetry](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/client_config) (data source)
-- [azapi_resource_list.private_endpoint_role_definitions](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource_list) (data source)
+- [azapi_resource.private_endpoint_network_interfaces](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource) (data source)
+- [azapi_resource_list.role_definitions](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource_list) (data source)
 
 <!-- markdownlint-disable MD013 -->
 ## Required Inputs
@@ -51,7 +75,7 @@ The following input variables are required:
 
 ### <a name="input_create_option"></a> [create\_option](#input\_create\_option)
 
-Description: (Required) The method to use when creating the managed disk. Changing this forces a new resource to be created. Possible values include: * `Import`
+Description: The method used to create the managed disk. Changing this forces a new resource to be created. Use `Empty` with `disk_size_gb` to create a new data disk.
 
 Type: `string`
 
@@ -63,25 +87,19 @@ Type: `string`
 
 ### <a name="input_name"></a> [name](#input\_name)
 
-Description: The name of the this resource.
+Description: The name of the managed disk.
 
 Type: `string`
 
-### <a name="input_resource_group_name"></a> [resource\_group\_name](#input\_resource\_group\_name)
+### <a name="input_parent_id"></a> [parent\_id](#input\_parent\_id)
 
-Description: The resource group where the resources will be deployed.
-
-Type: `string`
-
-### <a name="input_storage_account_type"></a> [storage\_account\_type](#input\_storage\_account\_type)
-
-Description: (Required) The type of storage to use for the managed disk. Possible values are `Standard_LRS`, `StandardSSD_ZRS`, `Premium_LRS`, `PremiumV2_LRS`, `Premium_ZRS`, `StandardSSD_LRS` or `UltraSSD_LRS`.
+Description: The fully-qualified ARM resource ID of the existing resource group into which the managed disk will be deployed.
 
 Type: `string`
 
-### <a name="input_zone"></a> [zone](#input\_zone)
+### <a name="input_sku_name"></a> [sku\_name](#input\_sku\_name)
 
-Description: (Optional) Specifies the Availability Zone in which this Managed Disk should be located. Changing this property forces a new resource to be created.  Note that the availability zone number here are the logical availability zone in your Azure subscription. Different subscriptions might have a different mapping of the physical zone and logical zone. To understand more, please refer to [Physical and logical availability zones](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview?tabs=azure-cli#physical-and-logical-availability-zones) and [Distribute VMs and disks across availability zones](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-high-availability#distribute-vms-and-disks-across-availability-zones)
+Description: The managed disk SKU: `Standard_LRS`, `Premium_LRS`, `StandardSSD_LRS`, `UltraSSD_LRS`, `PremiumV2_LRS`, `Premium_ZRS`, or `StandardSSD_ZRS`.
 
 Type: `string`
 
@@ -89,41 +107,41 @@ Type: `string`
 
 The following input variables are optional (have default values):
 
-### <a name="input_customer_managed_key"></a> [customer\_managed\_key](#input\_customer\_managed\_key)
+### <a name="input_availability_policy"></a> [availability\_policy](#input\_availability\_policy)
 
-Description: A map describing customer-managed keys to associate with the resource. This includes the following properties:
-- `key_vault_resource_id` - The resource ID of the Key Vault where the key is stored.
-- `key_name` - The name of the key.
-- `key_version` - (Optional) The version of the key. If not specified, the latest version is used.
-- `user_assigned_identity` - (Optional) An object representing a user-assigned identity with the following properties:
-  - `resource_id` - The resource ID of the user-assigned identity.
+Description:  (Optional) Determines on how to handle disks with slow I/O.
+
+- `action_on_disk_delay` - (Required) The action to take when a disk experiences slow I/O. Possible values are `\"AutomaticReattach\"` and `\"None\"`.
 
 Type:
 
 ```hcl
 object({
-    key_vault_resource_id = string
-    key_name              = string
-    key_version           = optional(string, null)
-    user_assigned_identity = optional(object({
-      resource_id = string
-    }), null)
+    action_on_disk_delay = string
   })
 ```
+
+Default: `null`
+
+### <a name="input_completion_percent"></a> [completion\_percent](#input\_completion\_percent)
+
+Description: (Optional) Percentage complete for the background copy when a resource is created via the CopyStart operation..
+
+Type: `number`
+
+Default: `null`
+
+### <a name="input_data_access_auth_mode"></a> [data\_access\_auth\_mode](#input\_data\_access\_auth\_mode)
+
+Description: (Optional) The data access authentication mode for the managed disk. Possible values are `None` and `AzureActiveDirectory`.
+
+Type: `string`
 
 Default: `null`
 
 ### <a name="input_disk_access_id"></a> [disk\_access\_id](#input\_disk\_access\_id)
 
 Description: (Optional) The ID of the disk access resource for using private endpoints on disks.
-
-Type: `string`
-
-Default: `null`
-
-### <a name="input_disk_encryption_set_id"></a> [disk\_encryption\_set\_id](#input\_disk\_encryption\_set\_id)
-
-Description: (Optional) The ID of a Disk Encryption Set which should be used to encrypt this Managed Disk. Conflicts with `secure_vm_disk_encryption_set_id`.
 
 Type: `string`
 
@@ -163,15 +181,15 @@ Default: `null`
 
 ### <a name="input_disk_size_gb"></a> [disk\_size\_gb](#input\_disk\_size\_gb)
 
-Description: (Optional) (Optional, Required for a new managed disk) Specifies the size of the managed disk to create in gigabytes. If `create_option` is `Copy` or `FromImage`, then the value must be equal to or greater than the source's size. The size can only be increased.
+Description: The disk size in GiB. Required when `create_option` is `Empty`. For `Copy` or `FromImage`, the value must be at least the source size. Existing disks can only be expanded.
 
 Type: `number`
 
 Default: `null`
 
-### <a name="input_edge_zone"></a> [edge\_zone](#input\_edge\_zone)
+### <a name="input_elastic_san_resource_id"></a> [elastic\_san\_resource\_id](#input\_elastic\_san\_resource\_id)
 
-Description: (Optional) Specifies the Edge Zone within the Azure Region where this Managed Disk should exist. Changing this forces a new Managed Disk to be created.
+Description: (Optional) The ID of the Elastic SAN resource to associate with this Managed Disk. Required if createOption is CopyFromSanSnapshot. This is the ARM id of the source elastic san volume snapshot.
 
 Type: `string`
 
@@ -187,25 +205,46 @@ Type: `bool`
 
 Default: `true`
 
-### <a name="input_encryption_settings"></a> [encryption\_settings](#input\_encryption\_settings)
+### <a name="input_encryption"></a> [encryption](#input\_encryption)
 
-Description: - `enabled` -
+Description: (Optional) Specifies the encryption settings for the managed disk.
 
----
-`disk_encryption_key` block supports the following:
-- `secret_url` - (Required) The URL to the Key Vault Secret used as the Disk Encryption Key. This can be found as `id` on the `azurerm_key_vault_secret` resource.
-- `source_vault_id` - (Required) The ID of the source Key Vault. This can be found as `id` on the `azurerm_key_vault` resource.
-
----
-`key_encryption_key` block supports the following:
-- `key_url` - (Required) The URL to the Key Vault Key used as the Key Encryption Key. This can be found as `id` on the `azurerm_key_vault_key` resource.
-- `source_vault_id` - (Required) The ID of the source Key Vault. This can be found as `id` on the `azurerm_key_vault` resource.
+- `disk_encryption_set_id` - (Optional) The ID of a Disk Encryption Set which should be used to encrypt this Managed Disk.
+- `type` - (Optional) The type of encryption. Possible values are `EncryptionAtRestWithCustomerKey`, `EncryptionAtRestWithPlatformAndCustomerKeys` and `EncryptionAtRestWithPlatformKey`.
 
 Type:
 
 ```hcl
 object({
-    enabled = optional(bool)
+    disk_encryption_set_id = optional(string)
+    type                   = optional(string)
+  })
+```
+
+Default: `null`
+
+### <a name="input_encryption_settings"></a> [encryption\_settings](#input\_encryption\_settings)
+
+Description: Azure Disk Encryption settings. These reference existing Key Vault keys and secrets; they do not enable server-side customer-managed encryption. Use `encryption` for that scenario.
+
+ - `enabled` - Whether Azure Disk Encryption is enabled. Defaults to true when this object is supplied.
+
+ ---
+ `disk_encryption_key` block supports the following:
+ - `secret_url` - (Required) The versioned URL of the Key Vault secret used as the Disk Encryption Key.
+ - `source_vault_id` - (Required) The ARM resource ID of the source Key Vault.
+
+ ---
+ `key_encryption_key` block supports the following:
+ - `key_url` - (Required) The versioned URL of the Key Vault key used as the Key Encryption Key.
+- `source_vault_id` - (Required) The ARM resource ID of the source Key Vault.
+- `encryption_settings_version` - (Optional) The version of the encryption settings. Once this field is set, it cannot be overwritten. Possible values are `1.0` and `1.1`.
+
+Type:
+
+```hcl
+object({
+    enabled = optional(bool, true)
     disk_encryption_key = optional(object({
       secret_url      = string
       source_vault_id = string
@@ -214,16 +253,47 @@ object({
       key_url         = string
       source_vault_id = string
     }))
+    encryption_settings_version = optional(string)
   })
 ```
 
 Default: `null`
 
-### <a name="input_gallery_image_reference_id"></a> [gallery\_image\_reference\_id](#input\_gallery\_image\_reference\_id)
+### <a name="input_extended_location"></a> [extended\_location](#input\_extended\_location)
 
-Description: (Optional) ID of a Gallery Image Version to copy when `create_option` is `FromImage`. This field cannot be specified if image\_reference\_id is specified. Changing this forces a new resource to be created.
+Description:  (Optional) Specifies the extended location for the Managed Disk.
 
-Type: `string`
+- `name` - (Required) The name of the extended location.
+- `type` - (Optional) The type of the extended location. Defaults to `EdgeZone`.
+
+Type:
+
+```hcl
+object({
+    name = string
+    type = optional(string, "EdgeZone")
+  })
+```
+
+Default: `null`
+
+### <a name="input_gallery_image_reference"></a> [gallery\_image\_reference](#input\_gallery\_image\_reference)
+
+Description: - `community_gallery_image_id` - (Optional) A relative uri containing a community Azure Compute Gallery image reference..
+- `id` - (Required) A relative uri containing either a Platform Image Repository, user image, or Azure Compute Gallery image reference.
+- `lun` - (Optional) If the disk is created from an image's data disk, this is an index that indicates which of the data disks in the image to use. For OS disks, this field is null..
+- `shared_gallery_image_id` - (Optional) 	A relative uri containing a direct shared Azure Compute Gallery image reference..
+
+Type:
+
+```hcl
+object({
+    community_gallery_image_id = optional(string)
+    id                         = optional(string)
+    lun                        = optional(number)
+    shared_gallery_image_id    = optional(string)
+  })
+```
 
 Default: `null`
 
@@ -243,25 +313,52 @@ Paths use dot notation, for example `properties.sku.name`. Individual list items
 
 Supplying a non-empty value requires Terraform 1.11 or later, because `ignore_body_changes` is a write-only argument. Changes take effect only after an apply, because the value is held in provider-private state.
 
-- `authorization_locks` - Ignored body paths for private endpoint locks.
-- `authorization_role_assignments` - Ignored body paths for private endpoint role assignments.
+- `authorization_locks` - Ignored body paths for disk and private endpoint locks.
+- `authorization_role_assignments` - Ignored body paths for disk and private endpoint role assignments.
+- `compute_disks` - Ignored body paths for the managed disk.
+- `network_private_endpoints` - Ignored body paths for private endpoints.
+- `network_private_endpoints_private_dns_zone_groups` - Ignored body paths for private DNS zone groups.
 
 Type:
 
 ```hcl
 object({
-    authorization_locks            = optional(list(string), [])
-    authorization_role_assignments = optional(list(string), [])
+    authorization_locks                               = optional(list(string), [])
+    authorization_role_assignments                    = optional(list(string), [])
+    compute_disks                                     = optional(list(string), [])
+    network_private_endpoints                         = optional(list(string), [])
+    network_private_endpoints_private_dns_zone_groups = optional(list(string), [])
   })
 ```
 
 Default: `{}`
 
-### <a name="input_image_reference_id"></a> [image\_reference\_id](#input\_image\_reference\_id)
+### <a name="input_image_reference"></a> [image\_reference](#input\_image\_reference)
 
-Description: (Optional) ID of an existing platform/marketplace disk image to copy when `create_option` is `FromImage`. This field cannot be specified if gallery\_image\_reference\_id is specified. Changing this forces a new resource to be created.
+Description: (Optional) Existing platform/marketplace disk image to copy when `create_option` is `FromImage`. This field cannot be specified if gallery\_image\_reference\_id is specified. Changing this forces a new resource to be created.
+- `community_gallery_image_id` - (Optional) The ID of the community gallery image to use.
+- `id` - (Optional) The ID of the image to use.
+- `lun` - (Optional) The logical unit number of the image to use.
+- `shared_gallery_image_id` - (Optional) The ID of the shared gallery image to use.
 
-Type: `string`
+Type:
+
+```hcl
+object({
+    community_gallery_image_id = optional(string, null)
+    id                         = optional(string, null)
+    lun                        = optional(number, null)
+    shared_gallery_image_id    = optional(string, null)
+  })
+```
+
+Default: `null`
+
+### <a name="input_instant_access_duration_minutes"></a> [instant\_access\_duration\_minutes](#input\_instant\_access\_duration\_minutes)
+
+Description: (Optional) The duration in minutes for which the disk should be instantly accessible. Minimum value is `1`.
+
+Type: `number`
 
 Default: `null`
 
@@ -271,13 +368,15 @@ Description: Controls the Resource Lock configuration for this resource. The fol
 
 - `kind` - (Required) The type of lock. Possible values are `\"CanNotDelete\"` and `\"ReadOnly\"`.
 - `name` - (Optional) The name of the lock. If not specified, a name will be generated based on the `kind` value. Changing this forces the creation of a new resource.
+- `notes` - (Optional) Notes about the lock. This value maps to `Microsoft.Authorization/locks.properties.notes`.
 
 Type:
 
 ```hcl
 object({
-    kind = string
-    name = optional(string, null)
+    kind  = string
+    name  = optional(string, null)
+    notes = optional(string, null)
   })
 ```
 
@@ -285,7 +384,7 @@ Default: `null`
 
 ### <a name="input_logical_sector_size"></a> [logical\_sector\_size](#input\_logical\_sector\_size)
 
-Description: (Optional) Logical Sector Size. Possible values are: `512` and `4096`. Defaults to `4096`. Changing this forces a new resource to be created.
+Description: Logical sector size in bytes for Ultra or Premium SSD v2 disks: `512` or `4096`. Null uses the service default and omits the property for other SKUs. Changing this forces a new resource to be created.
 
 Type: `number`
 
@@ -354,13 +453,13 @@ Description: A map of private endpoints to create on the disk access resource. T
   - `condition_version` - (Optional) The version of the condition syntax. Leave as `null` if you are not using a condition, if you are then valid values are '2.0'.
   - `delegated_managed_identity_resource_id` - (Optional) The delegated Azure Resource Id which contains a Managed Identity. Changing this forces a new resource to be created. This field is only used in cross-tenant scenario.
   - `principal_type` - (Optional) The type of the `principal_id`. Possible values are `User`, `Group` and `ServicePrincipal`. It is necessary to explicitly set this attribute when creating role assignments if the principal creating the assignment is constrained by ABAC rules that filters on the PrincipalType attribute.
-- `lock` - (Optional) The lock level to apply to the private endpoint. Default is `None`. Possible values are `None`, `CanNotDelete`, and `ReadOnly`.
+- `lock` - (Optional) Overrides the inherited disk lock. Possible values are `None`, `CanNotDelete`, and `ReadOnly`; `None` disables the inherited lock for this endpoint.
   - `kind` - (Required) The type of lock. Possible values are `\"CanNotDelete\"` and `\"ReadOnly\"`.
   - `name` - (Optional) The name of the lock. If not specified, a name will be generated based on the `kind` value. Changing this forces the creation of a new resource.
   - `notes` - (Optional) Notes about the lock. This value maps to `Microsoft.Authorization/locks.properties.notes`.
-- `tags` - (Optional) A mapping of tags to assign to the private endpoint.
+- `tags` - (Optional) Replaces the module tags for this endpoint. Null inherits module tags; an empty map applies no tags.
 - `subnet_resource_id` - The resource ID of the subnet to deploy the private endpoint in.
-- `subresource_name` (Optional) - The name of the sub resource for the private endpoint.
+- `subresource_name` (Optional) - The target subresource, defaulting to `disks`.
 - `private_dns_zone_group_name` - (Optional) The name of the private DNS zone group. One will be generated if not set.
 - `private_dns_zone_resource_ids` - (Optional) A set of resource IDs of private DNS zones to associate with the private endpoint. If not set, no zone groups will be created and the private endpoint will not be associated with any private DNS zones. DNS records must be managed external to this module.
 - `application_security_group_associations` - (Optional) A map of resource IDs of application security groups to associate with the private endpoint. The map key is deliberately arbitrary to avoid issues where map keys maybe unknown at plan time.
@@ -422,6 +521,14 @@ Type: `bool`
 
 Default: `true`
 
+### <a name="input_provisioned_bandwidth_copy_speed"></a> [provisioned\_bandwidth\_copy\_speed](#input\_provisioned\_bandwidth\_copy\_speed)
+
+Description: (Optional) If this field is set on a snapshot and createOption is CopyStart, the snapshot will be copied at a quicker speed. Possible values are 'Enhanced' and 'None'.
+
+Type: `string`
+
+Default: `null`
+
 ### <a name="input_public_network_access_enabled"></a> [public\_network\_access\_enabled](#input\_public\_network\_access\_enabled)
 
 Description: (Optional) Whether it is allowed to access the disk via public network. Defaults to `false`.
@@ -430,19 +537,46 @@ Type: `bool`
 
 Default: `false`
 
-### <a name="input_resource_types"></a> [resource\_types](#input\_resource\_types)
+### <a name="input_purchase_plan"></a> [purchase\_plan](#input\_purchase\_plan)
 
-Description: Override the AzAPI resource types and API versions used by this module.
-
-- `authorization_locks` - Private endpoint management locks.
-- `authorization_role_assignments` - Private endpoint role assignments.
+Description: (Optional) The purchase plan for the disk.
+- `name` - The PLAN ID.
+- `product` - The product of the purchase plan.
+- `promotion_code` - (Optional) The promotion code for the purchase plan.
+- `publisher` - The publisher of the purchase plan.
 
 Type:
 
 ```hcl
 object({
-    authorization_locks            = optional(string, "Microsoft.Authorization/locks@2020-05-01")
-    authorization_role_assignments = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
+    name           = string
+    product        = string
+    promotion_code = optional(string, null)
+    publisher      = string
+  })
+```
+
+Default: `null`
+
+### <a name="input_resource_types"></a> [resource\_types](#input\_resource\_types)
+
+Description: Override the AzAPI resource types and API versions used by this module.
+
+- `authorization_locks` - Disk and private endpoint management locks.
+- `authorization_role_assignments` - Disk and private endpoint role assignments.
+- `compute_disks` - Resource type and API version for the managed disk.
+- `network_private_endpoints` - Resource type and API version for network private endpoints.
+- `network_private_endpoints_private_dns_zone_groups` - Resource type and API version for network private endpoints private DNS zone groups.
+
+Type:
+
+```hcl
+object({
+    authorization_locks                               = optional(string, "Microsoft.Authorization/locks@2020-05-01")
+    authorization_role_assignments                    = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
+    compute_disks                                     = optional(string, "Microsoft.Compute/disks@2026-03-02")
+    network_private_endpoints                         = optional(string, "Microsoft.Network/privateEndpoints@2025-05-01")
+    network_private_endpoints_private_dns_zone_groups = optional(string, "Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2025-05-01")
   })
 ```
 
@@ -472,14 +606,17 @@ Default: `null`
 
 ### <a name="input_role_assignments"></a> [role\_assignments](#input\_role\_assignments)
 
-Description: A map of role assignments to create on this resource. The map key is deliberately arbitrary to avoid issues where map keys maybe unknown at plan time.
+Description: A map of role assignments to create on the managed disk. The map key is deliberately arbitrary to avoid issues where map keys maybe unknown at plan time.
 
+- `name` - (Optional) The name of the role assignment. If not set, a random UUID will be generated. Changing this forces the creation of a new resource.
 - `role_definition_id_or_name` - The ID or name of the role definition to assign to the principal.
 - `principal_id` - The ID of the principal to assign the role to.
-- `description` - The description of the role assignment.
+- `description` - (Optional) The description of the role assignment.
 - `skip_service_principal_aad_check` - If set to true, skips the Azure Active Directory check for the service principal in the tenant. Defaults to false.
-- `condition` - The condition which will be used to scope the role assignment.
-- `condition_version` - The version of the condition syntax. Valid values are '2.0'.
+- `condition` - (Optional) The condition which will be used to scope the role assignment.
+- `condition_version` - (Optional) The version of the condition syntax. Leave as `null` if you are not using a condition, if you are then valid values are '2.0'.
+- `delegated_managed_identity_resource_id` - (Optional) The delegated Azure Resource Id which contains a Managed Identity. Changing this forces a new resource to be created. This field is only used in cross-tenant scenario.
+- `principal_type` - (Optional) The type of the `principal_id`. Possible values are `User`, `Group` and `ServicePrincipal`. It is necessary to explicitly set this attribute when creating role assignments if the principal creating the assignment is constrained by ABAC rules that filters on the PrincipalType attribute.
 
 > Note: only set `skip_service_principal_aad_check` to true if you are assigning a role to a service principal.
 
@@ -487,6 +624,7 @@ Type:
 
 ```hcl
 map(object({
+    name                                   = optional(string, null)
     role_definition_id_or_name             = string
     principal_id                           = string
     description                            = optional(string, null)
@@ -500,19 +638,37 @@ map(object({
 
 Default: `{}`
 
-### <a name="input_secure_vm_disk_encryption_set_id"></a> [secure\_vm\_disk\_encryption\_set\_id](#input\_secure\_vm\_disk\_encryption\_set\_id)
+### <a name="input_security_data_uri"></a> [security\_data\_uri](#input\_security\_data\_uri)
 
-Description: (Optional) The ID of the Disk Encryption Set which should be used to Encrypt this OS Disk when the Virtual Machine is a Confidential VM. Conflicts with `disk_encryption_set_id`. Changing this forces a new resource to be created.
+Description: (Optional) The URI to the security data for the managed disk.
 
 Type: `string`
 
 Default: `null`
 
-### <a name="input_security_type"></a> [security\_type](#input\_security\_type)
+### <a name="input_security_metadata_uri"></a> [security\_metadata\_uri](#input\_security\_metadata\_uri)
 
-Description: (Optional) Security Type of the Managed Disk when it is used for a Confidential VM. Possible values are `ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey`, `ConfidentialVM_DiskEncryptedWithPlatformKey` and `ConfidentialVM_DiskEncryptedWithCustomerKey`. Changing this forces a new resource to be created.
+Description: (Optional) The URI to the security metadata for the managed disk.
 
 Type: `string`
+
+Default: `null`
+
+### <a name="input_security_profile"></a> [security\_profile](#input\_security\_profile)
+
+Description: The security profile of the managed disk when it is used for a Confidential VM.
+
+- `secure_vm_disk_encryption_set_id` - The ID of the Disk Encryption Set which should be used to Encrypt this OS Disk when the Virtual Machine is a Confidential VM. Conflicts with `disk_encryption_set_id`.
+- `security_type` - Security Type of the Managed Disk when it is used for a Confidential VM. Possible values are `ConfidentialVM_DiskEncryptedWithCustomerKey`, `ConfidentialVM_DiskEncryptedWithPlatformKey`, `ConfidentialVM_NonPersistedTPM`, `ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey`, `TrustedLaunch`. Changing this forces a new resource to be created."
+
+Type:
+
+```hcl
+object({
+    secure_vm_disk_encryption_set_id = optional(string)
+    security_type                    = optional(string)
+  })
+```
 
 Default: `null`
 
@@ -537,6 +693,35 @@ Default: `null`
 Description: (Optional) The ID of the Storage Account where the `source_uri` is located. Required when `create_option` is set to `Import` or `ImportSecure`. Changing this forces a new resource to be created.
 
 Type: `string`
+
+Default: `null`
+
+### <a name="input_supported_capabilities"></a> [supported\_capabilities](#input\_supported\_capabilities)
+
+Description: (Optional) Supported capabilities of the Managed Disk.
+- `accelerated_network` - (Optional) Indicates if accelerated networking is supported.
+- `architecture` - (Optional) The architecture of the managed disk. Possible values are `Arm64` and `x64`
+- `disk_controller_types` - (Optional) Supported disk controllers, as an ARM string such as `SCSI` or `SCSI, NVME`.
+- `supported_security_option` - (Optional) Supported security option: `TrustedLaunchAndConfidentialVMSupported` or `TrustedLaunchSupported`.
+
+Type:
+
+```hcl
+object({
+    accelerated_network       = optional(bool)
+    architecture              = optional(string)
+    disk_controller_types     = optional(string)
+    supported_security_option = optional(string)
+  })
+```
+
+Default: `null`
+
+### <a name="input_supports_hibernation"></a> [supports\_hibernation](#input\_supports\_hibernation)
+
+Description: (Optional) Specifies if hibernation is supported for the Managed Disk. Changing this forces a new resource to be created.
+
+Type: `bool`
 
 Default: `null`
 
@@ -578,14 +763,6 @@ object({
 
 Default: `null`
 
-### <a name="input_trusted_launch_enabled"></a> [trusted\_launch\_enabled](#input\_trusted\_launch\_enabled)
-
-Description: (Optional) Specifies if Trusted Launch is enabled for the Managed Disk. Changing this forces a new resource to be created.
-
-Type: `bool`
-
-Default: `null`
-
 ### <a name="input_upload_size_bytes"></a> [upload\_size\_bytes](#input\_upload\_size\_bytes)
 
 Description: (Optional) Specifies the size of the managed disk to create in bytes. Required when `create_option` is `Upload`. The value must be equal to the source disk to be copied in bytes. Source disk size could be calculated with `ls -l` or `wc -c`. More information can be found at [Copy a managed disk](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disks-upload-vhd-to-managed-disk-cli#copy-a-managed-disk). Changing this forces a new resource to be created.
@@ -594,33 +771,49 @@ Type: `number`
 
 Default: `null`
 
+### <a name="input_zone"></a> [zone](#input\_zone)
+
+Description: (Optional) Specifies the Availability Zone in which this Disk should be located. Changing this property forces a new resource to be created.  Note that the availability zone number here are the logical availability zone in your Azure subscription. Different subscriptions might have a different mapping of the physical zone and logical zone. To understand more, please refer to [Physical and logical availability zones](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview?tabs=azure-cli#physical-and-logical-availability-zones) and [Distribute VMs and disks across availability zones](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-high-availability#distribute-vms-and-disks-across-availability-zones)
+
+Type: `string`
+
+Default: `null`
+
 ## Outputs
 
 The following outputs are exported:
 
-### <a name="output_location"></a> [location](#output\_location)
+### <a name="output_name"></a> [name](#output\_name)
 
-Description: The deployment region.
+Description: The name of the managed disk.
 
 ### <a name="output_private_endpoints"></a> [private\_endpoints](#output\_private\_endpoints)
 
-Description: A map of the private endpoints created.
+Description: A map of private endpoints keyed by `var.private_endpoints`. Attributes retain AzureRM-compatible names and shapes, including `private_service_connection[0].private_ip_address`.
 
-### <a name="output_resource"></a> [resource](#output\_resource)
-
-Description: This is the full output for the resource.
-
-### <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name)
-
-Description: The name of the Resource Group.
+- `id` - The resource ID of the private endpoint.
+- `name` - The name of the private endpoint.
+- `location` - The Azure location of the private endpoint.
+- `subnet_id` - The resource ID of the subnet the private endpoint is in.
+- `tags` - The tags of the private endpoint.
+- `custom_dns_configs` - Objects with `fqdn` and `ip_addresses`. Azure reports these only without a private DNS zone.
+- `network_interface` - Objects with `id` and `name` for the private endpoint's network interface.
+- `private_dns_zone_group` - Objects with `id`, `name` and `private_dns_zone_ids`. Empty when DNS groups are managed externally.
+- `private_service_connection` - Objects with `name`, `is_manual_connection`, `private_connection_resource_id`, `subresource_names` and `private_ip_address`.
 
 ### <a name="output_resource_id"></a> [resource\_id](#output\_resource\_id)
 
-Description: This is the full output for the resource.
+Description: The resource ID of the managed disk.
 
 ## Modules
 
-No modules.
+The following Modules are called:
+
+### <a name="module_avm_interfaces"></a> [avm\_interfaces](#module\_avm\_interfaces)
+
+Source: Azure/avm-utl-interfaces/azure
+
+Version: 0.9.0
 
 <!-- markdownlint-disable-next-line MD041 -->
 ## Data Collection

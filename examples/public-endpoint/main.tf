@@ -1,58 +1,41 @@
-## Section to provide a random Azure region for the resource group
-# This allows us to randomize the region for the resource group.
-module "regions" {
-  source  = "Azure/regions/azurerm"
-  version = "0.8.2"
+provider "azapi" {}
+
+data "azapi_client_config" "current" {}
+
+resource "random_string" "suffix" {
+  length  = 8
+  lower   = true
+  numeric = true
+  special = false
+  upper   = false
 }
 
-# This allows us to randomize the region for the resource group.
-resource "random_integer" "region_index" {
-  max = length(module.regions.regions) - 1
-  min = 0
+resource "azapi_resource" "resource_group" {
+  location               = var.location
+  name                   = "rg-disk-public-${random_string.suffix.result}"
+  type                   = "Microsoft.Resources/resourceGroups@2024-03-01"
+  response_export_values = []
+  tags                   = local.tags
 }
 
-# This allows us to randomize the zone for the disk group.
-resource "random_integer" "zone" {
-  max = 3
-  min = 1
-}
-
-# This ensures we have unique CAF compliant names for our resources.
-module "naming" {
-  source  = "Azure/avm-utl-naming/azure"
-  version = "0.2.0"
-}
-
-# This is required for resource modules
-resource "azurerm_resource_group" "this" {
-  location = module.regions.regions[random_integer.region_index.result].name
-  name     = module.naming.resource_group.name_unique
-  tags     = local.tags
-}
-
-data "azurerm_client_config" "current" {}
-
-# This is the module call
 module "disk" {
   source = "../../"
 
-  create_option = "Empty"
-  # source             = "Azure/avm-res-compute-disk/azurerm"
-  # ...
-  location              = azurerm_resource_group.this.location
-  name                  = module.naming.managed_disk.name_unique
-  resource_group_name   = azurerm_resource_group.this.name
-  storage_account_type  = "Premium_LRS"
-  zone                  = random_integer.zone.result
-  disk_size_gb          = 1024
-  enable_telemetry      = var.enable_telemetry # see variables.tf
-  network_access_policy = "AllowAll"
-  # Example role assignment
+  create_option                 = "Empty"
+  location                      = var.location
+  name                          = "disk-public-${random_string.suffix.result}"
+  parent_id                     = azapi_resource.resource_group.id
+  sku_name                      = "Premium_LRS"
+  data_access_auth_mode         = "AzureActiveDirectory"
+  disk_size_gb                  = 32
+  enable_telemetry              = var.enable_telemetry
+  network_access_policy         = "AllowAll"
+  public_network_access_enabled = true
   role_assignments = {
-    role_assignment = {
-      principal_id               = data.azurerm_client_config.current.object_id
+    reader = {
+      principal_id               = data.azapi_client_config.current.object_id
       role_definition_id_or_name = "Reader"
-      description                = "Assign the Reader role to the deployment user on this disk resource scope."
+      description                = "Read-only management access for the deployment identity."
     }
   }
   tags = local.tags
